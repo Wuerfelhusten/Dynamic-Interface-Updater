@@ -18,6 +18,9 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Keeps Nuitka's compiled C files and downloads between runs.
+      NUITKA_CACHE_DIR: ${{ github.workspace }}/.nuitka-cache
 
     steps:
       - name: Check out repository with the core library
@@ -48,6 +51,17 @@ jobs:
             Write-Error "Tag '${{ github.ref_name }}' does not match project version 'v$version'."
             exit 1
           }
+
+      # Tag runs can only read caches of the default branch; a manual run on master
+      # fills it for later releases.
+      - name: Restore Nuitka cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.nuitka-cache
+          key: nuitka-${{ runner.os }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
+          restore-keys: |
+            nuitka-${{ runner.os }}-${{ hashFiles('uv.lock') }}-
+            nuitka-${{ runner.os }}-
 
       - name: Build
         shell: cmd
