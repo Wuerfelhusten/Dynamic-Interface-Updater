@@ -10,6 +10,7 @@ import jpype
 
 from core.java.java_runtime import JavaRuntime
 
+from .java_value_formatter import JavaValueFormatter
 from .timeline_placement import TimelinePlacement
 
 
@@ -38,6 +39,9 @@ class SwfDocument:
     __exports: dict[str, int]
     __imports: dict[str, int]
     __references: dict[int, list[int]]
+    __class_scripts: dict[int, jpype.JObject]
+    __attachments: dict[int, dict[str, jpype.JObject]]
+    __imported_from: dict[str, str]
 
     def __init__(self, swf: jpype.JObject) -> None:
         """
@@ -50,6 +54,9 @@ class SwfDocument:
         self.__exports = {}
         self.__imports = {}
         self.__references = {}
+        self.__class_scripts = {}
+        self.__attachments = {}
+        self.__imported_from = {}
 
         self.__index_tags()
 
@@ -134,6 +141,38 @@ class SwfDocument:
         """Import names mapped to the ids of the imported characters."""
 
         return dict(self.__imports)
+
+    @property
+    def import_urls(self) -> dict[str, str]:
+        """Import names mapped to the URL of the file they are imported from."""
+
+        return dict(self.__imported_from)
+
+    @property
+    def class_scripts(self) -> dict[int, jpype.JObject]:
+        """
+        Ids of sprites mapped to their class scripts (`DoInitAction` tags), which define
+        and register ActionScript 2 classes.
+        """
+
+        return dict(self.__class_scripts)
+
+    @property
+    def header(self) -> dict[str, str]:
+        """Properties of the file: version, frame rate, stage size and background."""
+
+        background: str = ""
+        for tag in self.__swf.getTags():
+            if str(tag.getTagName()) == "SetBackgroundColor":
+                background = str(tag.backgroundColor.toHexRGB())
+                break
+
+        return {
+            "version": str(self.__swf.version),
+            "frame_rate": str(self.__swf.frameRate),
+            "stage": JavaValueFormatter.format(self.__swf.displayRect),
+            "background": background,
+        }
 
     def get_type(self, character_id: int) -> str:
         """
@@ -249,6 +288,72 @@ class SwfDocument:
         # Defining tags start with the id of their character.
         return bytes(self.get_tag(character_id).getOriginalData())[2:]
 
+    def get_attachments(self, character_id: int) -> dict[str, jpype.JObject]:
+        """
+        Gets the tags that add properties to a character, for example its scaling grid
+        or the text settings of a font.
+
+        Args:
+            character_id (int): Id of the character.
+
+        Returns:
+            dict[str, jpype.JObject]: Tag names mapped to the tags.
+        """
+
+        return dict(self.__attachments.get(character_id, {}))
+
+    def get_timeline(self, timeline_id: int) -> jpype.JObject:
+        """
+        Gets FFDec's model of a timeline with the display list of every frame.
+
+        Args:
+            timeline_id (int): Id of the root timeline or a sprite.
+
+        Raises:
+            KeyError: When the timeline does not exist.
+
+        Returns:
+            jpype.JObject: The timeline (`com.jpexs.decompiler.flash.timeline.Timeline`).
+        """
+
+        if timeline_id == SwfDocument.ROOT_ID:
+            return self.__swf.getTimeline()
+
+        return self.get_tag(timeline_id).getTimeline()
+
+    @staticmethod
+    def get_action_bytes(script_tag: jpype.JObject) -> bytes:
+        """
+        Gets the bytecode of a script tag (`DoAction` or `DoInitAction`).
+
+        Args:
+            script_tag (jpype.JObject): The script tag.
+
+        Returns:
+            bytes: The bytecode.
+        """
+
+        return bytes(script_tag.getActionBytes().getRangeData())
+
+    @staticmethod
+    def decompile(script_tag: jpype.JObject) -> str:
+        """
+        Decompiles a script tag (`DoAction` or `DoInitAction`) to ActionScript 2.
+
+        Args:
+            script_tag (jpype.JObject): The script tag.
+
+        Returns:
+            str: The source code.
+        """
+
+        writer: jpype.JObject = jpype.JClass(
+            "com.jpexs.decompiler.flash.helpers.HighlightedTextWriter"
+        )(jpype.JClass("com.jpexs.decompiler.flash.helpers.CodeFormatting")(), False)
+        script_tag.getActionScriptSource(writer, script_tag.getActions())
+
+        return str(writer.toString())
+
     def get_placements(self, timeline_id: int) -> list[TimelinePlacement]:
         """
         Gets the placements of characters on a timeline, the first placement for every
@@ -312,6 +417,12 @@ class SwfDocument:
         character_tag_class: jpype.JClass = jpype.JClass(
             "com.jpexs.decompiler.flash.tags.base.CharacterTag"
         )
+        character_id_tag_class: jpype.JClass = jpype.JClass(
+            "com.jpexs.decompiler.flash.tags.base.CharacterIdTag"
+        )
+        place_object_class: jpype.JClass = jpype.JClass(
+            "com.jpexs.decompiler.flash.tags.base.PlaceObjectTypeTag"
+        )
 
         for tag in self.__swf.getTags():
             tag_name: str = str(tag.getTagName())
@@ -326,3 +437,16 @@ class SwfDocument:
             elif tag_name.startswith("ImportAssets"):
                 for character_id, name in zip(tag.tags, tag.names):
                     self.__imports[str(name)] = int(character_id)
+                    self.__imported_from[str(name)] = str(tag.url)
+
+            elif tag_name == "DoInitAction":
+                self.__class_scripts[int(tag.spriteId)] = tag
+
+            # Other tags with a character id (scaling grids, font names …) belong to
+            # that character; placements belong to the timeline instead.
+            elif character_id_tag_class.class_.isInstance(
+                tag
+            ) and not place_object_class.class_.isInstance(tag):
+                self.__attachments.setdefault(int(tag.getCharacterId()), {})[
+                    tag_name
+                ] = tag

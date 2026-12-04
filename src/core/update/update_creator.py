@@ -1,0 +1,333 @@
+"""
+Copyright (c) Modding Forge
+"""
+
+import difflib
+import hashlib
+import logging
+import re
+from typing import Optional
+
+from core.swf.character_mapping import CharacterMapping
+from core.swf.character_matcher import CharacterMatcher
+from core.swf.match_mode import MatchMode
+from core.swf.swf_document import SwfDocument
+from core.update.element.element_differ import ElementDiffer
+from core.update.element.element_kind import ElementKind
+from core.update.element.swf_diff import SwfDiff
+
+from .model.mod_version import ModVersion
+from .model.script_diff import ScriptDiff
+from .model.update_bundle import UpdateBundle
+from .model.update_file import UpdateFile
+from .model.update_file_source import UpdateFileSource
+from .model.update_package import UpdatePackage
+from .summary_writer import SummaryWriter
+from .script_extractor import ScriptExtractor
+
+
+class UpdateCreator:
+    """
+    Creates update packages from old versions of a mod and its new version. Mod
+    authors may build their files in any way; characters are matched without their
+    ids.
+    """
+
+    FILES_FOLDER: str = "files"
+    """Folder of the SWF files in a package."""
+
+    SCRIPTS_FOLDER: str = "scripts"
+    """Folder of the decompiled scripts in a package."""
+
+    SCRIPT_KINDS: frozenset[ElementKind] = frozenset(
+        {ElementKind.ClassScript, ElementKind.FrameScript}
+    )
+    """Kinds of elements that are scripts."""
+
+    UNSAFE_NAME_PATTERN: re.Pattern[str] = re.compile(r"[^A-Za-z0-9._-]+")
+    """Characters replaced in names of files in a package."""
+
+    log: logging.Logger = logging.getLogger("UpdateCreator")
+
+    __tool_version: str
+
+    def __init__(self, tool_version: str) -> None:
+        """
+        Args:
+            tool_version (str): Version of the tool, stored in the packages.
+        """
+
+        self.__tool_version = tool_version
+
+    def create(
+        self, mod_name: str, old_versions: list[ModVersion], new_version: ModVersion
+    ) -> UpdateBundle:
+        """
+        Creates an update package.
+
+        Args:
+            mod_name (str): Name of the mod.
+            old_versions (list[ModVersion]): Old versions reskins can be updated from.
+            new_version (ModVersion): New version of the mod.
+
+        Returns:
+            UpdateBundle: The package in memory.
+        """
+
+        self.log.info(
+            f"Creating update for '{mod_name}' from "
+            f"{', '.join(repr(old.version) for old in old_versions)} to "
+            f"'{new_version.version}'..."
+        )
+
+        contents: dict[str, bytes] = {}
+        paths: set[str] = set(new_version.files)
+        for old_version in old_versions:
+            paths.update(old_version.files)
+
+        files: list[UpdateFile] = [
+            self.__create_file(path, old_versions, new_version, contents)
+            for path in sorted(paths)
+        ]
+        package = UpdatePackage(
+            format_version=UpdatePackage.FORMAT_VERSION,
+            tool_version=self.__tool_version,
+            mod_name=mod_name,
+            target_version=new_version.version,
+            source_versions=[old_version.version for old_version in old_versions],
+            files=files,
+        )
+        contents[UpdatePackage.SUMMARY_NAME] = SummaryWriter.render(package).encode(
+            "utf-8"
+        )
+
+        self.log.info(f"Update created with {len(files)} file(s).")
+
+        return UpdateBundle(package=package, contents=contents)
+
+    def __create_file(
+        self,
+        path: str,
+        old_versions: list[ModVersion],
+        new_version: ModVersion,
+        contents: dict[str, bytes],
+    ) -> UpdateFile:
+        """
+        Compares all old versions of a file with its new version.
+
+        Args:
+            path (str): Path of the file in the mod.
+            old_versions (list[ModVersion]): Old versions of the mod.
+            new_version (ModVersion): New version of the mod.
+            contents (dict[str, bytes]): Contents of the package; extended in place.
+
+        Returns:
+            UpdateFile: The file's entry in the manifest.
+        """
+
+        target_data: Optional[bytes] = new_version.files.get(path)
+        target_package_path: Optional[str] = None
+        target_document: Optional[SwfDocument] = None
+        if target_data is not None:
+            target_package_path = UpdateCreator.__get_file_path(
+                path, new_version.version
+            )
+            contents[target_package_path] = target_data
+            target_document = SwfDocument.from_bytes(target_data)
+
+        sources: list[UpdateFileSource] = []
+        for old_version in old_versions:
+            source_data: Optional[bytes] = old_version.files.get(path)
+            if source_data is None:
+                continue
+
+            sources.append(
+                self.__create_source(
+                    path,
+                    old_version.version,
+                    source_data,
+                    target_data,
+                    target_package_path,
+                    target_document,
+                    contents,
+                )
+            )
+
+        return UpdateFile(
+            path=path,
+            target_sha256=(
+                None if target_data is None else hashlib.sha256(target_data).hexdigest()
+            ),
+            target_package_path=target_package_path,
+            sources=sources,
+        )
+
+    def __create_source(
+        self,
+        path: str,
+        version: str,
+        source_data: bytes,
+        target_data: Optional[bytes],
+        target_package_path: Optional[str],
+        target_document: Optional[SwfDocument],
+        contents: dict[str, bytes],
+    ) -> UpdateFileSource:
+        """
+        Compares an old version of a file with its new version.
+
+        Args:
+            path (str): Path of the file in the mod.
+            version (str): Old version of the mod.
+            source_data (bytes): Content of the old file.
+            target_data (Optional[bytes]): Content of the new file, if any.
+            target_package_path (Optional[str]): Path of the new file in the package.
+            target_document (Optional[SwfDocument]): The loaded new file, if any.
+            contents (dict[str, bytes]): Contents of the package; extended in place.
+
+        Returns:
+            UpdateFileSource: The old version's entry in the manifest.
+        """
+
+        sha256: str = hashlib.sha256(source_data).hexdigest()
+        if source_data == target_data and target_package_path is not None:
+            self.log.debug(f"'{path}' of version '{version}' is unchanged.")
+            return UpdateFileSource(
+                version=version,
+                sha256=sha256,
+                package_path=target_package_path,
+                identical=True,
+            )
+
+        package_path: str = UpdateCreator.__get_file_path(path, version)
+        contents[package_path] = source_data
+        if target_document is None:
+            return UpdateFileSource(
+                version=version,
+                sha256=sha256,
+                package_path=package_path,
+                identical=False,
+            )
+
+        self.log.info(f"Comparing '{path}' of version '{version}'...")
+        source_document: SwfDocument = SwfDocument.from_bytes(source_data)
+        mapping: CharacterMapping = CharacterMatcher(
+            source_document, target_document, MatchMode.SeparateBuilds
+        ).match()
+        diff: SwfDiff = ElementDiffer(source_document, target_document, mapping).diff()
+
+        return UpdateFileSource(
+            version=version,
+            sha256=sha256,
+            package_path=package_path,
+            identical=False,
+            mapping=mapping,
+            changes=diff.changes,
+            scripts=UpdateCreator.__extract_scripts(
+                path,
+                version,
+                diff,
+                ScriptExtractor(source_document, target_document, mapping),
+                contents,
+            ),
+        )
+
+    @staticmethod
+    def __extract_scripts(
+        path: str,
+        version: str,
+        diff: SwfDiff,
+        extractor: ScriptExtractor,
+        contents: dict[str, bytes],
+    ) -> list[ScriptDiff]:
+        """
+        Decompiles the changed scripts and stores them with their diffs.
+
+        Args:
+            path (str): Path of the file in the mod.
+            version (str): Old version of the mod.
+            diff (SwfDiff): Changes from the old to the new file.
+            extractor (ScriptExtractor): Decompiler of both files.
+            contents (dict[str, bytes]): Contents of the package; extended in place.
+
+        Returns:
+            list[ScriptDiff]: The stored scripts.
+        """
+
+        folder: str = "/".join(
+            [UpdateCreator.SCRIPTS_FOLDER, path, UpdateCreator.__get_safe_name(version)]
+        )
+        scripts: list[ScriptDiff] = []
+        used_names: set[str] = set()
+        for change in diff.changes:
+            if change.key.kind not in UpdateCreator.SCRIPT_KINDS:
+                continue
+
+            old_source, new_source = extractor.extract(change.key)
+            name: str = UpdateCreator.__get_safe_name(change.label)
+            while name in used_names:
+                name += "_"
+            used_names.add(name)
+
+            old_path: Optional[str] = None
+            if old_source is not None:
+                old_path = f"{folder}/{name}.old.as"
+                contents[old_path] = old_source.encode("utf-8")
+
+            new_path: Optional[str] = None
+            if new_source is not None:
+                new_path = f"{folder}/{name}.new.as"
+                contents[new_path] = new_source.encode("utf-8")
+
+            diff_path: str = f"{folder}/{name}.diff"
+            contents[diff_path] = "".join(
+                difflib.unified_diff(
+                    (old_source or "").splitlines(keepends=True),
+                    (new_source or "").splitlines(keepends=True),
+                    fromfile=f"{change.label} ({version})",
+                    tofile=f"{change.label} (new)",
+                )
+            ).encode("utf-8")
+
+            scripts.append(
+                ScriptDiff(
+                    key=change.key,
+                    label=change.label,
+                    old_path=old_path,
+                    new_path=new_path,
+                    diff_path=diff_path,
+                )
+            )
+
+        return scripts
+
+    @staticmethod
+    def __get_file_path(path: str, version: str) -> str:
+        """
+        Args:
+            path (str): Path of an SWF file in the mod.
+            version (str): Version of the mod.
+
+        Returns:
+            str: Path of the file's version in the package.
+        """
+
+        return "/".join(
+            [
+                UpdateCreator.FILES_FOLDER,
+                path,
+                f"{UpdateCreator.__get_safe_name(version)}.swf",
+            ]
+        )
+
+    @staticmethod
+    def __get_safe_name(text: str) -> str:
+        """
+        Args:
+            text (str): A name, for example a version or a label.
+
+        Returns:
+            str: The name with characters other than letters, digits, `.`, `_` and `-`
+                replaced, usable as file name.
+        """
+
+        return UpdateCreator.UNSAFE_NAME_PATTERN.sub("_", text).strip("_") or "_"

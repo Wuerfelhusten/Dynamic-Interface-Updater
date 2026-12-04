@@ -67,7 +67,10 @@ class SwfTestBuilder:
         return self
 
     def add_sprite(
-        self, character_id: int, children: list[tuple[int, int, Optional[str]]]
+        self,
+        character_id: int,
+        children: list[tuple[int, int, Optional[str]]],
+        positions: Optional[dict[int, tuple[int, int]]] = None,
     ) -> Self:
         """
         Defines a sprite with one frame.
@@ -77,10 +80,16 @@ class SwfTestBuilder:
             children (list[tuple[int, int, Optional[str]]]):
                 Placements of the sprite: depth, id of the placed character and instance
                 name.
+            positions (Optional[dict[int, tuple[int, int]]], optional):
+                Depths mapped to the position (in twips) of their placement. Defaults to
+                None.
 
         Returns:
             Self: This builder.
         """
+
+        if positions is None:
+            positions = {}
 
         sprite: jpype.JObject = SwfTestBuilder.__get_class("tags.DefineSpriteTag")(
             self.__swf
@@ -88,9 +97,55 @@ class SwfTestBuilder:
         sprite.spriteId = character_id
         sprite.frameCount = 1
         for depth, child_id, name in children:
-            sprite.addTag(self.__create_placement(depth, child_id, name))
+            sprite.addTag(
+                self.__create_placement(depth, child_id, name, positions.get(depth))
+            )
         sprite.addTag(SwfTestBuilder.__get_class("tags.ShowFrameTag")(self.__swf))
         self.__swf.addTag(sprite)
+
+        return self
+
+    def add_text(self, character_id: int, text: str) -> Self:
+        """
+        Defines a text field without font.
+
+        Args:
+            character_id (int): Id of the text field.
+            text (str): Initial text.
+
+        Returns:
+            Self: This builder.
+        """
+
+        text_field: jpype.JObject = SwfTestBuilder.__get_class("tags.DefineEditTextTag")(
+            self.__swf
+        )
+        text_field.characterID = character_id
+        text_field.bounds = SwfTestBuilder.__get_class("types.RECT")(0, 2000, 0, 400)
+        text_field.hasText = True
+        text_field.initialText = text
+        self.__swf.addTag(text_field)
+
+        return self
+
+    def add_class_script(self, sprite_id: int, bytecode: bytes) -> Self:
+        """
+        Adds a class script (`DoInitAction`) to a sprite.
+
+        Args:
+            sprite_id (int): Id of the sprite.
+            bytecode (bytes): ActionScript bytecode, for example bytes 07 00 (stop).
+
+        Returns:
+            Self: This builder.
+        """
+
+        script: jpype.JObject = SwfTestBuilder.__get_class("tags.DoInitActionTag")(
+            self.__swf
+        )
+        script.spriteId = sprite_id
+        script.setActionBytes(bytecode)
+        self.__swf.addTag(script)
 
         return self
 
@@ -154,7 +209,11 @@ class SwfTestBuilder:
         return SwfDocument.from_bytes(bytes(output_stream.toByteArray()))
 
     def __create_placement(
-        self, depth: int, character_id: int, name: Optional[str]
+        self,
+        depth: int,
+        character_id: int,
+        name: Optional[str],
+        position: Optional[tuple[int, int]] = None,
     ) -> jpype.JObject:
         """
         Creates a tag that places a character.
@@ -163,15 +222,23 @@ class SwfTestBuilder:
             depth (int): Depth of the placement.
             character_id (int): Id of the placed character.
             name (Optional[str]): Instance name.
+            position (Optional[tuple[int, int]], optional):
+                Position in twips. Defaults to None.
 
         Returns:
             jpype.JObject: The tag (`com.jpexs.decompiler.flash.tags.PlaceObject2Tag`).
         """
 
+        matrix: Optional[jpype.JObject] = None
+        if position is not None:
+            position_matrix: jpype.JObject = SwfTestBuilder.__get_class("types.MATRIX")()
+            position_matrix.translateX, position_matrix.translateY = position
+            matrix = position_matrix
+
         # Arguments: move, depth, character, matrix, color transform, ratio, name, clip
         # depth and clip actions; -1 leaves ratio and clip depth out.
         return SwfTestBuilder.__get_class("tags.PlaceObject2Tag")(
-            self.__swf, False, depth, character_id, None, None, -1, name, -1, None
+            self.__swf, False, depth, character_id, matrix, None, -1, name, -1, None
         )
 
     @staticmethod
