@@ -38,6 +38,13 @@ class TimelineDiffer:
     }
     """Compared fields of a slot mapped to the fields of FFDec's `DepthState`."""
 
+    ADDED_SLOT: str = "added"
+    """
+    Name in the address of added slots, which are addressed by their depth in the
+    target file; it tells them apart from a slot of the source that moved away from
+    that depth.
+    """
+
     __context: DiffContext
 
     def __init__(self, context: DiffContext) -> None:
@@ -198,6 +205,8 @@ class TimelineDiffer:
                         character_id=timeline_id,
                         frame=frame,
                         depth=depth,
+                        # An added slot may take the depth another slot left.
+                        name=TimelineDiffer.ADDED_SLOT if source_depth is None else None,
                     ),
                     kind=TimelineDiffer.__get_slot_change_kind(
                         source_depth, target_depth

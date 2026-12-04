@@ -1,0 +1,304 @@
+"""
+Copyright (c) Modding Forge
+"""
+
+import hashlib
+import logging
+from typing import Optional
+
+from core.swf.character_mapping import CharacterMapping
+from core.swf.character_matcher import CharacterMatcher
+from core.swf.match_mode import MatchMode
+from core.swf.swf_document import SwfDocument
+from core.update.element.change_kind import ChangeKind
+from core.update.element.diff_context import DiffContext
+from core.update.element.element_differ import ElementDiffer
+from core.update.element.element_key import ElementKey
+from core.update.element.element_kind import ElementKind
+from core.update.element.swf_diff import SwfDiff
+from core.update.merge.merge_decision import MergeDecision
+from core.update.merge.merge_outcome import MergeOutcome
+from core.update.merge.merge_policy import MergePolicy
+from core.update.merge.three_way_merger import ThreeWayMerger
+from core.update.writer.swf_writer import SwfWriter
+from core.update.writer.write_failure import WriteFailure
+
+from .added_character_matcher import AddedCharacterMatcher
+from .base_detector import BaseDetector
+from .model.file_update_result import FileUpdateResult
+from .model.file_update_status import FileUpdateStatus
+from .model.update_bundle import UpdateBundle
+from .model.update_file import UpdateFile
+from .model.update_file_source import UpdateFileSource
+from .model.update_result import UpdateResult
+
+
+class ReskinUpdater:
+    """
+    Updates a reskin with an update package: for every file, it recognizes the old
+    version the reskin is based on, merges the update's changes with the reskin's
+    field by field, writes the result and checks the written file.
+    """
+
+    log: logging.Logger = logging.getLogger("ReskinUpdater")
+
+    __bundle: UpdateBundle
+    __policy: MergePolicy
+
+    def __init__(self, bundle: UpdateBundle, policy: MergePolicy) -> None:
+        """
+        Args:
+            bundle (UpdateBundle): The update package.
+            policy (MergePolicy): Decides conflicts.
+        """
+
+        self.__bundle = bundle
+        self.__policy = policy
+
+    def update(self, reskin_files: dict[str, bytes]) -> UpdateResult:
+        """
+        Updates the SWF files of a reskin.
+
+        Args:
+            reskin_files (dict[str, bytes]):
+                Paths of the reskin's SWF files relative to the mod's data folder (with
+                `/`) mapped to their contents.
+
+        Returns:
+            UpdateResult: Results of the files and the changed contents.
+        """
+
+        files_by_path: dict[str, UpdateFile] = {
+            update_file.path.lower(): update_file
+            for update_file in self.__bundle.package.files
+        }
+
+        results: list[FileUpdateResult] = []
+        outputs: dict[str, bytes] = {}
+        for path, data in sorted(reskin_files.items()):
+            update_file: Optional[UpdateFile] = files_by_path.get(path.lower())
+            if update_file is None:
+                results.append(
+                    FileUpdateResult(path=path, status=FileUpdateStatus.NotInUpdate)
+                )
+                continue
+
+            self.log.info(f"Updating '{path}'...")
+            try:
+                result, output = self.__update_file(path, data, update_file)
+            # Isolation boundary: a file that can not be updated must not stop the
+            # others; the error is reported instead.
+            except Exception as error:
+                self.log.error(f"Failed to update '{path}': {error}", exc_info=True)
+                result = FileUpdateResult(
+                    path=path, status=FileUpdateStatus.Failed, error=str(error)
+                )
+                output = None
+
+            results.append(result)
+            if output is not None:
+                outputs[path] = output
+
+        return UpdateResult(files=results, outputs=outputs)
+
+    def __update_file(
+        self, path: str, data: bytes, update_file: UpdateFile
+    ) -> tuple[FileUpdateResult, Optional[bytes]]:
+        """
+        Updates a file of the reskin.
+
+        Args:
+            path (str): Path of the file.
+            data (bytes): Content of the reskin's file.
+            update_file (UpdateFile): The file's entry in the package.
+
+        Returns:
+            tuple[FileUpdateResult, Optional[bytes]]:
+                The result and the new content, if the file changes.
+        """
+
+        if update_file.is_removed or update_file.target_package_path is None:
+            return FileUpdateResult(
+                path=path, status=FileUpdateStatus.RemovedInUpdate
+            ), None
+
+        target_data: bytes = self.__bundle.contents[update_file.target_package_path]
+        sha256: str = hashlib.sha256(data).hexdigest()
+        if sha256 == update_file.target_sha256:
+            return FileUpdateResult(
+                path=path, status=FileUpdateStatus.AlreadyUpdated
+            ), None
+
+        for source in update_file.sources:
+            if sha256 == source.sha256:
+                return (
+                    FileUpdateResult(
+                        path=path,
+                        status=FileUpdateStatus.Replaced,
+                        base_version=source.version,
+                        base_score=1.0,
+                    ),
+                    target_data,
+                )
+
+        reskin: SwfDocument = SwfDocument.from_bytes(data)
+        sources: dict[str, UpdateFileSource] = {
+            source.version: source for source in update_file.sources
+        }
+        detection: BaseDetector.Detection = BaseDetector.detect(
+            reskin,
+            [
+                (
+                    source.version,
+                    SwfDocument.from_bytes(self.__bundle.contents[source.package_path]),
+                )
+                for source in update_file.sources
+            ],
+        )
+        source: UpdateFileSource = sources[detection.version]
+        if source.identical or source.mapping is None:
+            return (
+                FileUpdateResult(
+                    path=path,
+                    status=FileUpdateStatus.AlreadyUpdated,
+                    base_version=detection.version,
+                    base_score=detection.score,
+                ),
+                None,
+            )
+
+        return self.__merge(
+            path,
+            detection,
+            source.mapping,
+            SwfDiff(changes=source.changes),
+            reskin,
+            SwfDocument.from_bytes(target_data),
+        )
+
+    def __merge(
+        self,
+        path: str,
+        detection: BaseDetector.Detection,
+        update_mapping: CharacterMapping,
+        update_diff: SwfDiff,
+        reskin: SwfDocument,
+        update: SwfDocument,
+    ) -> tuple[FileUpdateResult, Optional[bytes]]:
+        """
+        Merges the update's changes into a reskin and checks the written file.
+
+        Args:
+            path (str): Path of the file.
+            detection (BaseDetector.Detection): Old version the reskin is based on.
+            update_mapping (CharacterMapping): Old version mapped to the new version.
+            update_diff (SwfDiff): Changes from the old to the new version.
+            reskin (SwfDocument): The reskin; changed in place.
+            update (SwfDocument): New version of the file.
+
+        Returns:
+            tuple[FileUpdateResult, Optional[bytes]]: The result and the new content.
+        """
+
+        base: SwfDocument = detection.document
+        reskin_diff: SwfDiff = ElementDiffer(base, reskin, detection.mapping).diff()
+        existing: dict[int, int] = AddedCharacterMatcher.match(
+            update, reskin, update_mapping, detection.mapping
+        )
+        decisions: list[MergeDecision] = ThreeWayMerger(
+            self.__policy,
+            path,
+            {
+                f"{DiffContext.NEW_PREFIX}{update_id}": (
+                    f"{DiffContext.NEW_PREFIX}{reskin_id}"
+                )
+                for update_id, reskin_id in existing.items()
+            },
+        ).merge(update_diff, reskin_diff)
+
+        writer = SwfWriter(update, reskin, update_mapping, detection.mapping, existing)
+        failures: list[WriteFailure] = writer.write(decisions, update_diff, reskin_diff)
+        output: bytes = reskin.to_bytes()
+
+        updated_keys: set[ElementKey] = {change.key for change in update_diff.changes}
+        result = FileUpdateResult(
+            path=path,
+            status=FileUpdateStatus.Updated,
+            base_version=detection.version,
+            base_score=detection.score,
+            decisions=decisions,
+            failures=failures,
+            unverified=self.__verify(
+                path, base, output, update_diff, decisions, failures, writer
+            ),
+            reskin_changes=sum(
+                1 for change in reskin_diff.changes if change.key not in updated_keys
+            ),
+        )
+
+        return result, output
+
+    def __verify(
+        self,
+        path: str,
+        base: SwfDocument,
+        output: bytes,
+        update_diff: SwfDiff,
+        decisions: list[MergeDecision],
+        failures: list[WriteFailure],
+        writer: SwfWriter,
+    ) -> list[MergeDecision]:
+        """
+        Checks the written file: merging the update into it again must find every
+        written change already present.
+
+        Args:
+            path (str): Path of the file.
+            base (SwfDocument): Old version the reskin is based on.
+            output (bytes): The written file.
+            update_diff (SwfDiff): Changes from the old to the new version.
+            decisions (list[MergeDecision]): The decisions that were written.
+            failures (list[WriteFailure]): Decisions that could not be written.
+            writer (SwfWriter): Writer of the file, knowing the copied characters.
+
+        Returns:
+            list[MergeDecision]: Written decisions whose result is missing.
+        """
+
+        written: SwfDocument = SwfDocument.from_bytes(output)
+        mapping: CharacterMapping = CharacterMatcher(
+            base, written, MatchMode.SameLineage
+        ).match()
+        written_diff: SwfDiff = ElementDiffer(base, written, mapping).diff()
+        checks: dict[tuple[ElementKey, str], MergeDecision] = {
+            (check.key, check.field): check
+            for check in ThreeWayMerger(
+                self.__policy, path, writer.copied_references
+            ).merge(update_diff, written_diff)
+        }
+        failed: set[tuple[ElementKey, str]] = {
+            (failure.decision.key, failure.decision.field) for failure in failures
+        }
+
+        unverified: list[MergeDecision] = []
+        for decision in decisions:
+            identity: tuple[ElementKey, str] = (decision.key, decision.field)
+            check: Optional[MergeDecision] = checks.get(identity)
+            # Added characters are checked through the elements that use them.
+            if (
+                not decision.outcome.writes
+                or identity in failed
+                or (
+                    decision.key.kind == ElementKind.Character
+                    and decision.change == ChangeKind.Added
+                )
+            ):
+                continue
+
+            if check is None or check.outcome != MergeOutcome.AlreadyPresent:
+                unverified.append(decision)
+
+        if unverified:
+            self.log.warning(f"{len(unverified)} change(s) of '{path}' not verified.")
+
+        return unverified
