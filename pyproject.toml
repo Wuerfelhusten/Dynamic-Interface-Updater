@@ -1,6 +1,6 @@
 [project]
 name = "dynamic-interface-updater"
-version = "0.1.0"
+version = "0.1.1"
 description = "Dynamic Interface Updater"
 readme = "README.md"
 authors = [{ name = "Modding Forge" }, { name = "Cutleast", email = "cutleast@gmail.com" }]

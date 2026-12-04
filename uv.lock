@@ -248,7 +248,7 @@ dev = [
 
 [[package]]
 name = "dynamic-interface-updater"
-version = "0.1.0"
+version = "0.1.1"
 source = { virtual = "." }
 dependencies = [
     { name = "cutleast-core-lib", extra = ["native-titlebar"] },
