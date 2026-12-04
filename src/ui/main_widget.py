@@ -169,6 +169,14 @@ class MainWidget(QWidget):
         )
 
     def __handle_log_message(self, text: str) -> None:
+        """
+        Appends log text at the end, regardless of where the user clicked into the log.
+
+        Args:
+            text (str): The log text.
+        """
+
+        self.__protocol_widget.moveCursor(QTextCursor.MoveOperation.End)
         self.__protocol_widget.insertPlainText(text)
         self.__protocol_widget.moveCursor(QTextCursor.MoveOperation.End)
 
