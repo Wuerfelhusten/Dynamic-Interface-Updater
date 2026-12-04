@@ -8,14 +8,15 @@ from cutleast_core_lib.core.utilities.logger import Logger
 from cutleast_core_lib.ui.widgets.about_dialog import AboutDialog
 from cutleast_core_lib.ui.widgets.extended_main_window import ExtendedMainWindow
 from PySide6.QtGui import QCloseEvent, QShowEvent
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from core.config.config import Config
+from core.utilities.credits import Credits
 from core.utilities.licenses import LICENSES
 
 from .main_widget import MainWidget
 from .menubar import MenuBar
-from .statusbar import StatusBar
 
 
 class MainWindow(ExtendedMainWindow):
@@ -33,6 +34,7 @@ class MainWindow(ExtendedMainWindow):
 
     __menu_bar: MenuBar
     __main_widget: MainWidget
+    __composition_widget: QOpenGLWidget
 
     def __init__(
         self,
@@ -60,7 +62,7 @@ class MainWindow(ExtendedMainWindow):
     def __init_ui(self, logger: Logger, config: Config, tool_version: str) -> None:
         self.__init_menu_bar()
         self.__init_main_widget(logger, config, tool_version)
-        self.__init_status_bar()
+        self.__init_composition_widget()
 
     def __init_menu_bar(self) -> None:
         self.__menu_bar = MenuBar()
@@ -72,9 +74,17 @@ class MainWindow(ExtendedMainWindow):
         self.__main_widget = MainWidget(logger, config, tool_version)
         self.setCentralWidget(self.__main_widget)
 
-    def __init_status_bar(self) -> None:
-        self.__status_bar = StatusBar()
-        self.setStatusBar(self.__status_bar)
+    def __init_composition_widget(self) -> None:
+        """
+        Adds a hidden OpenGL widget so the window uses OpenGL composition from the
+        start. Otherwise Qt recreates the native window, which hides it briefly, when
+        the first OpenGL widget of the application appears, like the transition
+        overlay of the core library's tab widget in the about dialog.
+        """
+
+        self.__composition_widget = QOpenGLWidget(self)
+        self.__composition_widget.setGeometry(0, 0, 1, 1)
+        self.__composition_widget.hide()
 
     @override
     def showEvent(self, event: QShowEvent) -> None:
@@ -107,8 +117,31 @@ class MainWindow(ExtendedMainWindow):
         AboutDialog(
             app_license="GNU General Public License v3.0",
             licenses=LICENSES,
+            text=self.tr(
+                "Created by {0} ({1})<br>Based on <a href='{2}'>{3}</a><br>by {4} ({5})"
+                "<br><br>Licensed under GNU General Public License v3.0"
+            ).format(
+                Credits.AUTHOR,
+                MainWindow.__format_links(Credits.AUTHOR_LINKS),
+                Credits.BASE_URL,
+                Credits.BASE_NAME,
+                Credits.BASE_AUTHOR,
+                MainWindow.__format_links(Credits.BASE_AUTHOR_LINKS),
+            ),
             parent=self,
         ).exec()
+
+    @staticmethod
+    def __format_links(links: list[tuple[str, str]]) -> str:
+        """
+        Args:
+            links (list[tuple[str, str]]): Names and URLs.
+
+        Returns:
+            str: The links as rich text, separated like the core library's credits.
+        """
+
+        return " | ".join(f"<a href='{url}'>{name}</a>" for name, url in links)
 
     def __show_about_qt(self) -> None:
         QMessageBox.aboutQt(self, self.tr("About Qt"))

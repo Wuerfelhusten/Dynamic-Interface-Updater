@@ -2,7 +2,6 @@
 Copyright (c) Cutleast
 """
 
-import webbrowser
 from typing import override
 
 from cutleast_core_lib.ui.utilities.icon_provider import IconProvider
@@ -25,9 +24,6 @@ class MenuBar(QMenuBar):
     about_qt_signal = Signal()
     """Signal emitted when the user clicks on the about Qt button."""
 
-    GITHUB_URL: str = "https://github.com/Wuerfelhusten/Dynamic-Interface-Patcher"
-    """URL to the GitHub repository."""
-
     @override
     def __init__(self) -> None:
         super().__init__()
@@ -46,13 +42,6 @@ class MenuBar(QMenuBar):
     def __init_help_menu(self) -> None:
         help_menu = Menu(title=self.tr("Help"))
         self.addMenu(help_menu)
-
-        github_action = help_menu.addAction(self.tr("View source code on GitHub..."))
-        github_action.setIcon(IconProvider.get_qta_icon("mdi6.github"))
-        github_action.setToolTip(MenuBar.GITHUB_URL)
-        github_action.triggered.connect(lambda: webbrowser.open(MenuBar.GITHUB_URL))
-
-        help_menu.addSeparator()
 
         about_action = help_menu.addAction(self.tr("About"))
         about_action.setIcon(IconProvider.get_qta_icon("fa5s.info-circle"))
