@@ -3,12 +3,16 @@ Copyright (c) Modding Forge
 """
 
 import logging
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Optional, override
 
 from cutleast_core_lib.core.utilities.thread import Thread
 from cutleast_core_lib.ui.widgets.browse_edit import BrowseLineEdit
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -24,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from core.mod.version_detector import VersionDetector
 from core.update.model.update_bundle import UpdateBundle
+from core.update.model.update_package import UpdatePackage
 from core.update.update_service import UpdateService
 from core.utilities.status_update import StatusUpdate
 
@@ -267,14 +272,62 @@ class UpdateCreatorWidget(BaseTab):
             return
 
         self.status_signal.emit(StatusUpdate.Successful)
-        QMessageBox.information(
-            QApplication.activeModalWidget(),
-            self.tr("Update created"),
+
+        dialog = QMessageBox(QApplication.activeModalWidget())
+        dialog.setWindowTitle(self.tr("Update created"))
+        dialog.setIcon(QMessageBox.Icon.Information)
+        dialog.setText(
             self.tr(
-                "Update package for {0} {1} written to '{2}'. Its SUMMARY.md lists the "
+                "Update package for {0} {1} written to '{2}'. Its summary lists the "
                 "changes."
-            ).format(outcome.package.mod_name, outcome.package.target_version, output),
+            ).format(outcome.package.mod_name, outcome.package.target_version, output)
         )
+        summary_button = dialog.addButton(
+            self.tr("Open summary"), QMessageBox.ButtonRole.AcceptRole
+        )
+        package_button = dialog.addButton(
+            self.tr("Show package"), QMessageBox.ButtonRole.ActionRole
+        )
+        dialog.addButton(self.tr("Close"), QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(summary_button)
+        dialog.exec()
+
+        if dialog.clickedButton() is summary_button:
+            UpdateCreatorWidget.__open_summary(outcome)
+        elif dialog.clickedButton() is package_button:
+            UpdateCreatorWidget.__show_in_explorer(output)
+
+    @staticmethod
+    def __open_summary(bundle: UpdateBundle) -> None:
+        """
+        Opens the summary of a package, written to a temporary file.
+
+        Args:
+            bundle (UpdateBundle): The package.
+        """
+
+        folder = Path(tempfile.gettempdir()) / "DIU"
+        folder.mkdir(exist_ok=True)
+        summary: Path = folder / (
+            f"{bundle.package.mod_name} {bundle.package.target_version} "
+            f"{UpdatePackage.SUMMARY_NAME}"
+        )
+        summary.write_bytes(bundle.contents[UpdatePackage.SUMMARY_NAME])
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(summary)))
+
+    @staticmethod
+    def __show_in_explorer(path: Path) -> None:
+        """
+        Shows a file or folder in the file explorer, selected.
+
+        Args:
+            path (Path): The file or folder.
+        """
+
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", f"/select,{path}"])
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
     @override
     def cancel(self) -> None:

@@ -52,6 +52,7 @@ class UpdaterWidget(BaseTab):
     __service: UpdateService
     __thread: Optional[Thread[_ApplyResult]]
     __report_path: Optional[Path]
+    __output_path: Optional[Path]
     __choice_boxes: dict[str, QComboBox]
 
     __package_entry: BrowseLineEdit
@@ -77,6 +78,7 @@ class UpdaterWidget(BaseTab):
         self.__service = service
         self.__thread = None
         self.__report_path = None
+        self.__output_path = None
         self.__choice_boxes = {}
 
         self.__init_ui()
@@ -186,6 +188,7 @@ class UpdaterWidget(BaseTab):
             },
         )
         self.__config.conflict_choice = default
+        self.__output_path = output
 
         self.status_signal.emit(StatusUpdate.Running)
         self.__thread = Thread(
@@ -223,6 +226,54 @@ class UpdaterWidget(BaseTab):
         self.status_signal.emit(
             StatusUpdate.Failed if result.has_errors else StatusUpdate.Successful
         )
+        self.__show_finished_dialog(result, report)
+
+    def __show_finished_dialog(self, result: UpdateResult, report: UpdateReport) -> None:
+        """
+        Tells that the update finished and offers to open the report or the output.
+
+        Args:
+            result (UpdateResult): The result.
+            report (UpdateReport): Its report.
+        """
+
+        dialog = QMessageBox(QApplication.activeModalWidget())
+        dialog.setWindowTitle(self.tr("Update finished"))
+        dialog.setIcon(
+            QMessageBox.Icon.Warning
+            if result.has_errors
+            else QMessageBox.Icon.Information
+        )
+        dialog.setText(self.__describe_result(result, report))
+        report_button = dialog.addButton(
+            self.tr("Open report"), QMessageBox.ButtonRole.AcceptRole
+        )
+        folder_button = dialog.addButton(
+            self.tr("Open output folder"), QMessageBox.ButtonRole.ActionRole
+        )
+        dialog.addButton(self.tr("Close"), QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(report_button)
+        dialog.exec()
+
+        if dialog.clickedButton() is report_button:
+            self.__open_report()
+        elif dialog.clickedButton() is folder_button and self.__output_path is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.__output_path)))
+
+    def __describe_result(self, result: UpdateResult, report: UpdateReport) -> str:
+        """
+        Args:
+            result (UpdateResult): The result of a run.
+            report (UpdateReport): Its report.
+
+        Returns:
+            str: Summary of the run for the user.
+        """
+
+        return self.tr(
+            "{0} file(s) updated, {1} conflict(s), {2} problem(s). The updated reskin is "
+            "in the output folder; the report lists what to check."
+        ).format(len(result.outputs), report.conflict_count, report.problem_count)
 
     def __show_result(self, result: UpdateResult, report: UpdateReport) -> None:
         """
@@ -233,12 +284,7 @@ class UpdaterWidget(BaseTab):
             report (UpdateReport): Its report.
         """
 
-        self.__summary_label.setText(
-            self.tr(
-                "{0} file(s) updated, {1} conflict(s), {2} problem(s). The updated "
-                "reskin is in the output folder; the report lists what to check."
-            ).format(len(result.outputs), report.conflict_count, report.problem_count)
-        )
+        self.__summary_label.setText(self.__describe_result(result, report))
 
         self.__conflict_tree.clear()
         previous: dict[str, ConflictChoice] = {
