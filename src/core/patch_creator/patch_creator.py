@@ -14,10 +14,10 @@ from typing import Optional
 from cutleast_core_lib.core.config.manager import ConfigManager
 from sse_bsa import BSAArchive
 
-from core.cli_interface.ffdec import FFDecInterface
 from core.cli_interface.xdelta import XDeltaInterface
 from core.config.config import Config
 from core.config.patch_creator_config import PatchCreatorConfig
+from core.java.legacy_ffdec import LegacyFFDec
 from core.patch.patch import Patch
 from core.patch.patch_file import PatchFile
 from core.patch.patch_item import PatchItem
@@ -39,21 +39,27 @@ class PatchCreator:
     patch_creator_config: PatchCreatorConfig
     cwd_path: Path = Path.cwd()
 
-    ffdec_interface: FFDecInterface
+    ffdec: LegacyFFDec
     xdelta_interface: XDeltaInterface
     tmp_path: Optional[Path] = None
 
-    def __init__(self, config: Config, patch_creator_config: PatchCreatorConfig) -> None:
+    def __init__(
+        self,
+        config: Config,
+        patch_creator_config: PatchCreatorConfig,
+        ffdec: LegacyFFDec,
+    ) -> None:
         """
         Args:
             config (Config): General configuration.
             patch_creator_config (PatchCreatorConfig): Patch creator configuration.
+            ffdec (LegacyFFDec): FFDec version the patches are created with.
         """
 
         self.config = config
         self.patch_creator_config = patch_creator_config
 
-        self.ffdec_interface = FFDecInterface()
+        self.ffdec = ffdec
         self.xdelta_interface = XDeltaInterface()
 
     def load_raw_patch(self, patched_mod_path: Path) -> Patch:
@@ -187,7 +193,7 @@ class PatchCreator:
 
         for file in patch.files:
             swf_file: Path = temp_folder / "Patch" / file.original_file_path
-            self.ffdec_interface.swf2xml(swf_file)
+            self.ffdec.swf2xml(swf_file)
 
     def convert_original_files_to_xmls(self, patch: Patch, temp_folder: Path) -> None:
         """
@@ -203,7 +209,7 @@ class PatchCreator:
 
         for file in patch.files:
             swf_file: Path = temp_folder / "Original" / file.original_file_path
-            self.ffdec_interface.swf2xml(swf_file)
+            self.ffdec.swf2xml(swf_file)
 
     def extract_different_shapes(self, patch: Patch, temp_folder: Path) -> None:
         """
@@ -245,7 +251,7 @@ class PatchCreator:
             outpath: Path = shapes_folder / patched_swf_file.stem
             mkdir(outpath)
 
-            self.ffdec_interface.export_shapes(
+            self.ffdec.export_shapes(
                 swf_file=patched_swf_file,
                 shape_ids=different_shapes,
                 outpath=outpath,
@@ -500,13 +506,12 @@ class PatchCreator:
         """
         Creates patch data by comparing patched mod with original mod:
 
-        0. Create temp folder and setup JRE
+        0. Create temp folder
         1. Load patched mod and create a blank DIP patch at the output folder.
         2. Copy patched mod and original mod to a temp folder.
            Extract original mod files from BSAs if required and possible.
         3. Convert patched and original SWFs to XMLs.
-        4. Compare patched and original XMLs and export different shapes via ffdec
-           commandline.
+        4. Compare patched and original XMLs and export different shapes via FFDec.
 
         The following three steps are required since FFDec makes more changes
         to a file than just the shapes themselves when replacing shapes.
@@ -540,9 +545,8 @@ class PatchCreator:
         if self.config.debug_mode:
             ConfigManager.for_config_class(PatchCreatorConfig).print_settings_to_log()
 
-        # 0. Create temp folder and setup JRE
+        # 0. Create temp folder
         temp_folder: Path = self.get_tmp_dir()
-        self.ffdec_interface.setup_jre(temp_folder)
 
         # 1. Load patched mod
         patch: Patch = self.load_raw_patch(patched_mod_path)
@@ -559,7 +563,7 @@ class PatchCreator:
 
         # 5. Replace shapes of the original files
         patch.path = temp_folder / "Output"
-        Patcher.patch_shapes(patch, temp_folder / "Original", self.ffdec_interface)
+        Patcher.patch_shapes(patch, temp_folder / "Original", self.ffdec)
 
         # 6. Reconvert original files with replaced shapes to XMLs
         self.convert_original_files_to_xmls(patch, temp_folder)

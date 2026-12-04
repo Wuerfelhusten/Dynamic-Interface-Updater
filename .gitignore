@@ -8,10 +8,10 @@
 /.venv
 /.vscode
 /nuitka-crash-report.xml
-/res/ffdec/ffdec.bat
 __pycache__
 *.old
 *.prof
 *.qm
 .coverage
 DIP.log
+/res/runtime

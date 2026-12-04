@@ -17,6 +17,8 @@ import resources_rc as resources_rc
 from core.config.app_config import AppConfig
 from core.config.config import Config
 from core.config.patch_creator_config import PatchCreatorConfig
+from core.java.java_runtime import JavaRuntime
+from core.java.legacy_ffdec import LegacyFFDec
 from core.patch_creator.patch_creator import PatchCreator
 from core.patcher.patcher import Patcher
 from core.utilities import filesystem as filesystem
@@ -36,6 +38,9 @@ class App(BaseApp, Singleton):
 
     patch_creator_config: PatchCreatorConfig
     """Configuration of the patch creator, read from the resources."""
+
+    java_runtime: JavaRuntime
+    """Virtual machine that hosts FFDec's libraries."""
 
     patcher: Patcher
     """The patcher."""
@@ -86,8 +91,10 @@ class App(BaseApp, Singleton):
             PatchCreatorConfig, self.res_path / "config"
         ).config
 
-        self.patcher = Patcher(self.config)
-        self.patch_creator = PatchCreator(self.config, self.patch_creator_config)
+        self.java_runtime = JavaRuntime(self.res_path)
+        ffdec = LegacyFFDec(self.java_runtime, self.res_path)
+        self.patcher = Patcher(self.config, ffdec)
+        self.patch_creator = PatchCreator(self.config, self.patch_creator_config, ffdec)
 
         return MainWindow(
             logger=self.logger,
@@ -109,6 +116,7 @@ class App(BaseApp, Singleton):
 
         self.patcher.clean()
         self.patch_creator.clean()
+        self.java_runtime.shutdown()
 
     @override
     @classmethod

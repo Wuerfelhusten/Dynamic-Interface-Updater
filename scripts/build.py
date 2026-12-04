@@ -13,6 +13,7 @@ from typing import Optional, override
 from cutleast_core_lib.builder.backends.nuitka_backend import NuitkaBackend
 from cutleast_core_lib.builder.build_config import BuildConfig
 from cutleast_core_lib.builder.build_metadata import BuildMetadata
+from build_runtime import OUTPUT_FOLDER, build_runtime
 from cutleast_core_lib.builder.builder import Builder
 
 
@@ -22,9 +23,7 @@ class Backend(NuitkaBackend):
     """
 
     # this injects the version at, e.g. `APP_VERSION: str = "development"`
-    VERSION_PATTERN: re.Pattern[str] = re.compile(
-        r'(?<=APP_VERSION: str = ")[^"]+(?=")'
-    )
+    VERSION_PATTERN: re.Pattern[str] = re.compile(r'(?<=APP_VERSION: str = ")[^"]+(?=")')
 
     @override
     def get_additional_args(
@@ -63,4 +62,5 @@ if __name__ == "__main__":
     backend = Backend()
     builder = Builder(config, backend)
 
+    build_runtime(OUTPUT_FOLDER)
     builder.run()

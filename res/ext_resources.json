@@ -3,8 +3,9 @@
 [
     "7-zip/*",
     "config/patch_creator_config.json",
-    "ffdec/**/*",
+    "ffdec_legacy/*",
+    "ffdec_lib/*",
     "glob.dll",
-    "jre.7z",
+    "runtime/**/*",
     "xdelta/*"
 ]

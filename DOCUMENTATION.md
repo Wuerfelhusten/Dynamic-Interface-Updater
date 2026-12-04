@@ -120,6 +120,8 @@ DIP will then ignore this patch file if the original SWF is missing instead of t
 
 The patcher converts the SWF files to XML files and modifies them according to the changes specified in the `swf` part of the JSON file.
 Therefore this part of the JSON has a very similar structure and it is recommended to familiarize yourself with the general structure of the SWF file when it is converted to an XML file (FFDec has an export feature for this).
+
+**Note:** DIP converts SWF files with FFDec 18.5.0, so the paths and values of a patch always refer to the XML format of this version. Newer FFDec versions export a different XML format (for example matrix scales as floats instead of 16.16 fixed-point integers like `65536`), so use FFDec 18.5.0 when looking up XML structures for a patch.
 Since not all changes should be applied to every element in the file, filters are required to use. There are three different "prefixes" to differentiate between filters, changes and parent elements:
 
 | Type of key | Prefix |

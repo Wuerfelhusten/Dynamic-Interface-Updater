@@ -8,6 +8,7 @@ license = { file = "LICENSE" }
 requires-python = ">=3.14"
 dependencies = [
     "cutleast-core-lib[native-titlebar]",
+    "jpype1>=1.8.1",
     "sse-bsa",
 ]
 
@@ -104,7 +105,9 @@ convention = "google"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
-addopts = "--ignore=core-lib -vv"
+# The Java virtual machine raises and handles access violations on purpose, which
+# pytest's fault handler would report as crashes.
+addopts = "--ignore=core-lib -vv -p no:faulthandler"
 log_cli = true
 log_cli_level = "DEBUG"
 log_cli_format = "[%(asctime)s.%(msecs)03d][%(levelname)s][%(name)s.%(funcName)s]: %(message)s"

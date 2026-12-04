@@ -41,10 +41,13 @@ If you encountered an issue/error or you have a suggestion, create an issue unde
 
 1. Install [Python 3.12+](https://www.python.org/downloads/) (Make sure that you add it to PATH!)
 2. Install [uv](https://github.com/astral-sh/uv#installation)
-3. Clone repository and its submodules
-4. Open a terminal in the cloned repository folder
-5. Run the following command to init your local environment and to install all dependencies
+3. Install a JDK (17 or newer, for example [Temurin](https://adoptium.net/)) and make sure that `jlink` is found through `JAVA_HOME` or the PATH
+4. Clone repository and its submodules
+5. Open a terminal in the cloned repository folder
+6. Run the following command to init your local environment and to install all dependencies
    `uv sync`
+7. Run the following command to build the minimal Java runtime for FFDec in `res/runtime`
+   `uv run scriptsuild_runtime.py`
 
 ### 2. Execute from source
 

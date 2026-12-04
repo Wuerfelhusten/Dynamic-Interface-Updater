@@ -14,9 +14,9 @@ from typing import Optional
 from pydantic import TypeAdapter
 from sse_bsa import BSAArchive
 
-from core.cli_interface.ffdec import FFDecInterface
 from core.cli_interface.xdelta import XDeltaInterface
 from core.config.config import Config
+from core.java.legacy_ffdec import LegacyFFDec
 from core.patch.patch import Patch
 from core.patch.patch_file import PatchFile
 from core.patch.patch_item import PatchItem
@@ -41,19 +41,20 @@ class Patcher:
     config: Config
     cwd_path: Path = Path.cwd()
 
-    ffdec_interface: FFDecInterface
+    ffdec: LegacyFFDec
     xdelta_interface: XDeltaInterface
     tmp_path: Optional[Path] = None
 
-    def __init__(self, config: Config) -> None:
+    def __init__(self, config: Config, ffdec: LegacyFFDec) -> None:
         """
         Args:
             config (Config): General configuration.
+            ffdec (LegacyFFDec): FFDec version the patches were created with.
         """
 
         self.config = config
 
-        self.ffdec_interface = FFDecInterface()
+        self.ffdec = ffdec
         self.xdelta_interface = XDeltaInterface()
 
     def load_patch(self, path: Path) -> Patch:
@@ -70,16 +71,14 @@ class Patcher:
         return Patch.load(path)
 
     @staticmethod
-    def patch_shapes(
-        patch: Patch, temp_folder: Path, ffdec_interface: FFDecInterface
-    ) -> None:
+    def patch_shapes(patch: Patch, temp_folder: Path, ffdec: LegacyFFDec) -> None:
         """
         Patches the shapes of the specified patch to the files at the specified path.
 
         Args:
             patch (Patch): The patch to run.
             temp_folder (Path): The path to the temp folder with the original files.
-            ffdec_interface (FFDecInterface): The FFDecInterface to use.
+            ffdec (LegacyFFDec): The FFDec to use.
         """
 
         for patch_file in patch.files:
@@ -91,7 +90,7 @@ class Patcher:
                 patch.shapes_folder_path / shape_path: ids
                 for shape_path, ids in patch_file.shapes.items()
             }
-            ffdec_interface.replace_shapes(swf_file, shapes)
+            ffdec.replace_shapes(swf_file, shapes)
 
     def prepare_files(
         self, patch: Patch, original_mod_path: Path, temp_folder: Path
@@ -179,7 +178,7 @@ class Patcher:
 
             if patch_file.type == PatchType.Json and patch_file.data:
                 if is_file(swf_file):
-                    self.ffdec_interface.swf2xml(swf_file)
+                    self.ffdec.swf2xml(swf_file)
                 else:
                     self.log.error(
                         f"Failed to convert '{swf_file}' to XML file: File does not "
@@ -203,7 +202,7 @@ class Patcher:
 
             if patch_file.type == PatchType.Json and patch_file.data:
                 if is_file(xml_file):
-                    self.ffdec_interface.xml2swf(xml_file)
+                    self.ffdec.xml2swf(xml_file)
                 else:
                     self.log.error(
                         f"Failed to convert '{xml_file}' back to SWF file: File does "
@@ -469,14 +468,13 @@ class Patcher:
         Patches mod through following process:
 
         0. Load patch data
-        1. Setup JRE if required
-        2. Copy original mod files to patch and extract BSAs if required
-        3. Patch shapes
-        4. Convert SWFs to XMLs
-        5. Patch XMLs
-        6. Convert XMLs back to SWFs
-        7. Apply binary patches with xdelta
-        8. Copy patched files back to current directory and repack BSAs if enabled
+        1. Copy original mod files to patch and extract BSAs if required
+        2. Patch shapes
+        3. Convert SWFs to XMLs
+        4. Patch XMLs
+        5. Convert XMLs back to SWFs
+        6. Apply binary patches with xdelta
+        7. Copy patched files back to current directory and repack BSAs if enabled
 
         Args:
             patch_path: Path to the patch file.
@@ -494,29 +492,25 @@ class Patcher:
         # 0. Load patch data
         patch: Patch = Patch.load(patch_path)
 
-        # 1. Setup JRE if required
-        if any(file for file in patch.files if file.type == PatchType.Json):
-            self.ffdec_interface.setup_jre(temp_folder)
-
-        # 2. Copy original mod files to patch and extract BSAs if required
+        # 1. Copy original mod files to patch and extract BSAs if required
         self.prepare_files(patch, original_mod_path, temp_folder)
 
-        # 3. Patch shapes
-        Patcher.patch_shapes(patch, temp_folder, self.ffdec_interface)
+        # 2. Patch shapes
+        Patcher.patch_shapes(patch, temp_folder, self.ffdec)
 
-        # 4. Convert SWFs to XMLs
+        # 3. Convert SWFs to XMLs
         self.convert_swfs2xmls(patch, temp_folder)
 
-        # 5. Patch XMLs
+        # 4. Patch XMLs
         self.patch_xmls(patch, temp_folder)
 
-        # 6. Convert XMLs back to SWFs
+        # 5. Convert XMLs back to SWFs
         self.convert_xmls2swfs(patch, temp_folder)
 
-        # 7. Apply binary patches with xdelta
+        # 6. Apply binary patches with xdelta
         self.apply_binary_patches(patch, temp_folder)
 
-        # 8. Copy patched files back to current directory and repack BSAs if enabled
+        # 7. Copy patched files back to current directory and repack BSAs if enabled
         self.finish_patching(patch, temp_folder, original_mod_path)
 
         duration: float = time.time() - start_time
