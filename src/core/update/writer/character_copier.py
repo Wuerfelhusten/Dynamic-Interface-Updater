@@ -144,8 +144,9 @@ class CharacterCopier:
             int: Id of the character in the reskin.
         """
 
-        if update_id == SwfDocument.ROOT_ID:
-            return SwfDocument.ROOT_ID
+        # Display states without a character (FFDec writes -1) stay without one.
+        if update_id <= SwfDocument.ROOT_ID:
+            return update_id
 
         base_id: Optional[int] = self.__base_by_update.get(update_id)
         if base_id is not None:

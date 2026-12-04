@@ -4,6 +4,11 @@ Copyright (c) Cutleast
 
 LICENSES = {
     "7-zip": "https://www.7-zip.org/license.txt",
+    "FFDec library (JPEXS)": (
+        "https://github.com/jindrapetrik/jpexs-decompiler/blob/master/libsrc/"
+        "ffdec_lib/license.txt"
+    ),
+    "JPype": "https://github.com/jpype-project/jpype/blob/master/LICENSE",
     "jstyleson": "https://github.com/linjackson78/jstyleson/blob/master/LICENSE",
     "nuitka": "https://github.com/Nuitka/Nuitka/blob/develop/LICENSE.txt",
     "py7zr": "https://github.com/miurahr/py7zr/blob/master/LICENSE",
@@ -15,5 +20,4 @@ LICENSES = {
     "rarfile": "https://github.com/markokr/rarfile/blob/master/LICENSE",
     "unrar": "https://github.com/matiasb/python-unrar/blob/master/LICENSE.txt",
     "virtual_glob": "https://pypi.org/project/virtual_glob/",
-    "xdelta": "http://www.apache.org/licenses/LICENSE-2.0",
 }

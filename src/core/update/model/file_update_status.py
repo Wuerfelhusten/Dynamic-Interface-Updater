@@ -22,6 +22,12 @@ class FileUpdateStatus(StrEnum):
     NotInUpdate = "not_in_update"
     """The update does not contain the file; it is kept as it is."""
 
+    NewInUpdate = "new_in_update"
+    """
+    The new version adds its own version of a file the old versions lacked; the
+    reskin's file has no common base with it and is kept (it overrides the new one).
+    """
+
     RemovedInUpdate = "removed_in_update"
     """The new version of the mod no longer has the file."""
 

@@ -3,9 +3,8 @@ Copyright (c) Cutleast
 """
 
 from abc import abstractmethod
-from typing import Optional, override
+from typing import override
 
-from cutleast_core_lib.core.utilities.thread import Thread
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QWidget
 
@@ -14,7 +13,7 @@ from core.utilities.status_update import StatusUpdate
 
 class BaseTab(QWidget):
     """
-    Common base class for the patcher and the patch creator tab widgets.
+    Common base class of the tabs that apply and create updates.
     """
 
     status_signal = Signal(StatusUpdate)
@@ -32,8 +31,6 @@ class BaseTab(QWidget):
     Args:
         bool: Whether the user input is valid.
     """
-
-    _thread: Optional[Thread[float]] = None
 
     @override
     def __init__(self) -> None:

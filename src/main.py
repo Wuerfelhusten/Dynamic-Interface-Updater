@@ -2,63 +2,58 @@
 Copyright (c) Cutleast
 """
 
+import logging
 import sys
 from argparse import ArgumentParser, Namespace
 
-from app import App
+from cli.command_line import CommandLine
 
 
 def __init_argparser() -> ArgumentParser:
     """
-    Initializes commandline argument parser.
+    Initializes the commandline argument parser.
+
+    Returns:
+        ArgumentParser: The parser.
     """
 
     parser = ArgumentParser(
-        prog=sys.executable,
-        description=f"{App.APP_NAME} v{App.APP_VERSION} (c) Cutleast "
-        "- An automated patcher for UI (swf) files.",
+        prog="DIU",
+        description="Dynamic Interface Updater: updates reskins of SWF interface mods "
+        "to new versions of the mods. Without a command, the user interface starts.",
     )
     parser.add_argument(
-        "-d",
-        "--debug",
-        help="Enables debug mode so that debug files get outputted.",
-        action="store_true",
+        "-d", "--debug", help="Enables debug logging.", action="store_true"
     )
-    parser.add_argument(
-        "patchpath",
-        nargs="?",
-        default="",
-        help="Path to patch that gets automatically run. An original mod path must also be given!",
-    )
-    parser.add_argument(
-        "originalpath",
-        nargs="?",
-        default="",
-        help="Path to original mod that gets automatically patched. A patch path must also be given!",
-    )
-    parser.add_argument(
-        "-b",
-        "--repack-bsa",
-        help="Enables experimental repacking of original BSA file(s).",
-        action="store_true",
-    )
-    parser.add_argument(
-        "-o",
-        "--output-path",
-        help="Specifies output path for patched files.",
-    )
-    parser.add_argument(
-        "-s",
-        "--silent",
-        help="Toggles whether the GUI is shown while patching automatically.",
-        action="store_true",
-    )
+    CommandLine.add_commands(parser)
 
     return parser
 
 
-if __name__ == "__main__":
-    parser: ArgumentParser = __init_argparser()
-    arg_namespace: Namespace = parser.parse_args()
+def main() -> int:
+    """
+    Runs a command without the user interface, or the user interface.
 
-    sys.exit(App(arg_namespace).exec())
+    Returns:
+        int: The exit code.
+    """
+
+    arguments: Namespace = __init_argparser().parse_args()
+
+    if arguments.command is not None:
+        logging.basicConfig(
+            level=logging.DEBUG if arguments.debug else logging.INFO,
+            format="[%(levelname)s] %(name)s: %(message)s",
+        )
+        # Imported late: commands only need the version, not the application.
+        from app import App
+
+        return CommandLine(App.APP_VERSION).run(arguments)
+
+    from app import App
+
+    return App(arguments).exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -11,9 +11,6 @@ from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from core.config.config import Config
-from core.config.patch_creator_config import PatchCreatorConfig
-from core.patch_creator.patch_creator import PatchCreator
-from core.patcher.patcher import Patcher
 from core.utilities.licenses import LICENSES
 
 from .main_widget import MainWidget
@@ -23,7 +20,7 @@ from .statusbar import StatusBar
 
 class MainWindow(ExtendedMainWindow):
     """
-    Main window of the patcher; the menu bar sits in the native title bar.
+    Main window of DIU; the menu bar sits in the native title bar.
     """
 
     INITIAL_WIDTH: int = 1000
@@ -41,41 +38,28 @@ class MainWindow(ExtendedMainWindow):
         self,
         logger: Logger,
         config: Config,
-        patch_creator_config: PatchCreatorConfig,
-        patcher: Patcher,
-        patch_creator: PatchCreator,
+        tool_version: str,
     ) -> None:
         """
         Args:
             logger (Logger): Application logger.
             config (Config): General configuration.
-            patch_creator_config (PatchCreatorConfig): Patch creator configuration.
-            patcher (Patcher): The patcher.
-            patch_creator (PatchCreator): The patch creator.
+            tool_version (str): Version of DIU.
         """
 
         super().__init__()
 
         self.__initial_size_applied = False
 
-        self.__init_ui(logger, config, patch_creator_config, patcher, patch_creator)
+        self.__init_ui(logger, config, tool_version)
 
         self.__menu_bar.exit_signal.connect(self.close)
         self.__menu_bar.about_signal.connect(self.__show_about)
         self.__menu_bar.about_qt_signal.connect(self.__show_about_qt)
 
-    def __init_ui(
-        self,
-        logger: Logger,
-        config: Config,
-        patch_creator_config: PatchCreatorConfig,
-        patcher: Patcher,
-        patch_creator: PatchCreator,
-    ) -> None:
+    def __init_ui(self, logger: Logger, config: Config, tool_version: str) -> None:
         self.__init_menu_bar()
-        self.__init_main_widget(
-            logger, config, patch_creator_config, patcher, patch_creator
-        )
+        self.__init_main_widget(logger, config, tool_version)
         self.__init_status_bar()
 
     def __init_menu_bar(self) -> None:
@@ -83,16 +67,9 @@ class MainWindow(ExtendedMainWindow):
         self.setMenuBar(self.__menu_bar)
 
     def __init_main_widget(
-        self,
-        logger: Logger,
-        config: Config,
-        patch_creator_config: PatchCreatorConfig,
-        patcher: Patcher,
-        patch_creator: PatchCreator,
+        self, logger: Logger, config: Config, tool_version: str
     ) -> None:
-        self.__main_widget = MainWidget(
-            logger, config, patch_creator_config, patcher, patch_creator
-        )
+        self.__main_widget = MainWidget(logger, config, tool_version)
         self.setCentralWidget(self.__main_widget)
 
     def __init_status_bar(self) -> None:

@@ -57,6 +57,9 @@ class FileReport(BaseModel, frozen=True):
     failures: list[WriteFailure] = []
     """Changes that could not be written."""
 
+    kept: list[WriteFailure] = []
+    """Changes not written on purpose, like removed parts the reskin still uses."""
+
     unverified: list[MergeDecision] = []
     """Written changes the check of the written file did not find."""
 
@@ -74,3 +77,11 @@ class FileReport(BaseModel, frozen=True):
         """Number of applied changes, with runs of equal changes over frames as one."""
 
         return len(ChangeFormatter.group_frames(self.applied))
+
+    @property
+    def written_count(self) -> int:
+        """Number of applied changes and written scripts."""
+
+        return self.applied_count + sum(
+            1 for script in self.scripts if script.outcome.writes
+        )

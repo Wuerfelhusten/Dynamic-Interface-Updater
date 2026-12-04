@@ -54,7 +54,7 @@ pre { background: #f0f0f0; padding: .6rem; overflow-x: auto; font-size: .85rem; 
             f"<style>{HtmlReportWriter.STYLE}</style></head><body>",
             f"<h1>{escape(title)}</h1>",
             f"<p>Update from version(s) {escape(', '.join(report.source_versions))}, "
-            f"applied with Dynamic Interface Patcher {escape(report.tool_version)}. "
+            f"applied with Dynamic Interface Updater {escape(report.tool_version)}. "
             f"{report.conflict_count} conflict(s), {report.problem_count} "
             "problem(s).</p>",
             "<table><tr><th>File</th><th>Result</th><th>Based on</th><th>Applied</th>"
@@ -65,7 +65,7 @@ pre { background: #f0f0f0; padding: .6rem; overflow-x: auto; font-size: .85rem; 
                 f"<tr><td><code>{escape(file.path)}</code></td>"
                 f"<td>{escape(ReportTexts.STATUSES[file.status])}</td>"
                 f"<td>{escape(file.base_version or '–')}</td>"
-                f"<td>{file.applied_count}</td><td>{len(file.conflicts)}</td>"
+                f"<td>{file.written_count}</td><td>{len(file.conflicts)}</td>"
                 f"<td>{ReportTexts.count_problems(file)}</td></tr>"
             )
         parts.append("</table>")
@@ -135,6 +135,12 @@ pre { background: #f0f0f0; padding: .6rem; overflow-x: auto; font-size: .85rem; 
                 f"({escape(failure.decision.field)}): {escape(failure.reason)}"
                 for failure in file.failures
             ],
+        )
+        parts += HtmlReportWriter.__section(
+            "Kept for the reskin",
+            [f"<code>{escape(kept.decision.label)}</code>" for kept in file.kept],
+            ReportTexts.KEPT_HINT,
+            collapsed=True,
         )
         parts += HtmlReportWriter.__section(
             "Not verified",

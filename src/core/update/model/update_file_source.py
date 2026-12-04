@@ -21,6 +21,9 @@ class UpdateFileSource(BaseModel, frozen=True):
     version: str
     """Version of the mod the file belongs to."""
 
+    path: Optional[str] = None
+    """Path of the file in this version, if the new version moved it."""
+
     sha256: str
     """SHA-256 hash of the file, as hex."""
 

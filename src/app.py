@@ -16,12 +16,7 @@ from PySide6.QtGui import QIcon
 import resources_rc as resources_rc
 from core.config.app_config import AppConfig
 from core.config.config import Config
-from core.config.patch_creator_config import PatchCreatorConfig
 from core.java.java_runtime import JavaRuntime
-from core.java.legacy_ffdec import LegacyFFDec
-from core.patch_creator.patch_creator import PatchCreator
-from core.patcher.patcher import Patcher
-from core.utilities import filesystem as filesystem
 from ui.main_window import MainWindow
 
 
@@ -30,23 +25,14 @@ class App(BaseApp, Singleton):
     Main application class.
     """
 
-    APP_NAME: str = "Dynamic Interface Patcher"
+    APP_NAME: str = "Dynamic Interface Updater"
     APP_VERSION: str = "development"
 
     config: Config
     """General configuration, extended by the commandline arguments."""
 
-    patch_creator_config: PatchCreatorConfig
-    """Configuration of the patch creator, read from the resources."""
-
     java_runtime: JavaRuntime
-    """Virtual machine that hosts FFDec's libraries."""
-
-    patcher: Patcher
-    """The patcher."""
-
-    patch_creator: PatchCreator
-    """The patch creator."""
+    """Virtual machine that hosts FFDec's library."""
 
     @override
     def __init__(self, args: Namespace) -> None:
@@ -59,7 +45,7 @@ class App(BaseApp, Singleton):
         self.setApplicationVersion(App.APP_VERSION)
         self.setWindowIcon(QIcon(":/icons/icon.ico"))
 
-        # DIP writes its log next to the executable instead of into the data folder.
+        # DIU writes its log next to the executable instead of into the data folder.
         self.log_path = get_current_path()
 
         # TODO: Cutleast/cutleast-core-lib#14 - Remove once the WidgetStateManager
@@ -87,35 +73,16 @@ class App(BaseApp, Singleton):
         self.config.apply_from_namespace(self.args)
         config_manager.print_settings_to_log()
 
-        self.patch_creator_config = ConfigManager(
-            PatchCreatorConfig, self.res_path / "config"
-        ).config
-
         self.java_runtime = JavaRuntime(self.res_path)
-        ffdec = LegacyFFDec(self.java_runtime, self.res_path)
-        self.patcher = Patcher(self.config, ffdec)
-        self.patch_creator = PatchCreator(self.config, self.patch_creator_config, ffdec)
 
         return MainWindow(
-            logger=self.logger,
-            config=self.config,
-            patch_creator_config=self.patch_creator_config,
-            patcher=self.patcher,
-            patch_creator=self.patch_creator,
+            logger=self.logger, config=self.config, tool_version=App.APP_VERSION
         )
-
-    @override
-    def exec(self) -> int:  # pyright: ignore[reportIncompatibleMethodOverride]
-        silent: bool = self.config.auto_patch and self.config.silent
-
-        return super().exec(show_main_window=not silent)
 
     @override
     def clean(self) -> None:
         super().clean()
 
-        self.patcher.clean()
-        self.patch_creator.clean()
         self.java_runtime.shutdown()
 
     @override

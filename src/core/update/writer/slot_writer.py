@@ -178,16 +178,18 @@ class SlotWriter:
                 )
             frames[frame] = state.with_value(decision.field, value)
 
-        # Instances move before slots are added or removed, so that an instance may
-        # leave a depth that a new instance takes.
+        # Removed instances leave their depths before instances move onto them, and
+        # moved instances leave their depths before new instances take them.
+        for decision, reskin_depth, _ in wholes:
+            if decision.change == ChangeKind.Removed:
+                desired.setdefault(reskin_depth, {})[decision.key.frame or 1] = None
         failures.extend(SlotWriter.__apply_moves(moves, desired))
         for decision, reskin_depth, update_depth in wholes:
-            frame = decision.key.frame or 1
-            desired.setdefault(reskin_depth, {})[frame] = (
-                None
-                if decision.change == ChangeKind.Removed
-                else self.__get_update_state(update_id, update_depth, frame)
-            )
+            if decision.change != ChangeKind.Removed:
+                frame = decision.key.frame or 1
+                desired.setdefault(reskin_depth, {})[frame] = self.__get_update_state(
+                    update_id, update_depth, frame
+                )
 
         editor: TimelineEditor = self.__get_editor(reskin_id)
         changed: bool = False

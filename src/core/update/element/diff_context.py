@@ -79,6 +79,10 @@ class DiffContext:
             str: The reference.
         """
 
+        # Display states without a character (FFDec writes -1) have no reference.
+        if target_id < SwfDocument.ROOT_ID:
+            return str(target_id)
+
         source_id: Optional[int] = self.get_source_id(target_id)
         if source_id is None:
             return f"{DiffContext.NEW_PREFIX}{target_id}"

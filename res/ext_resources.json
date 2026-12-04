@@ -2,10 +2,6 @@
 // resource file
 [
     "7-zip/*",
-    "config/patch_creator_config.json",
-    "ffdec_legacy/*",
     "ffdec_lib/*",
-    "glob.dll",
-    "runtime/**/*",
-    "xdelta/*"
+    "runtime/**/*"
 ]

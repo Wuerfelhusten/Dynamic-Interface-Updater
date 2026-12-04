@@ -12,12 +12,14 @@ from core.swf.character_matcher import CharacterMatcher
 from core.swf.match_mode import MatchMode
 from core.swf.swf_document import SwfDocument
 from core.swf.tag_fingerprint import TagFingerprint
+from core.update.element.element_differ import ElementDiffer
 
 
 class BaseDetector:
     """
     Recognizes which old version of a file a reskin is based on: the version with the
-    most characters that the reskin still has unchanged.
+    most characters that the reskin still has unchanged; among equal ones the version
+    with the fewest differences to the reskin, scripts included.
     """
 
     MIN_SCORE: float = 0.5
@@ -64,13 +66,24 @@ class BaseDetector:
         """
 
         best: Optional[BaseDetector.Detection] = None
+        best_rank: tuple[float, int] = (0.0, 0)
         for version, document in candidates:
             mapping: CharacterMapping = CharacterMatcher(
                 document, reskin, MatchMode.SameLineage
             ).match()
             score: float = BaseDetector.__score(document, reskin, mapping)
-            BaseDetector.log.debug(f"Version '{version}' scores {score:.3f}.")
-            if best is None or score >= best.score:
+            differences: int = len(
+                ElementDiffer(document, reskin, mapping).diff().changes
+            )
+            BaseDetector.log.debug(
+                f"Version '{version}' scores {score:.3f} with {differences} "
+                "difference(s)."
+            )
+            # Scores are rounded, so that a few changed characters weigh less than
+            # differences the score does not see, like scripts.
+            rank: tuple[float, int] = (round(score, 2), -differences)
+            if best is None or rank >= best_rank:
+                best_rank = rank
                 best = BaseDetector.Detection(
                     version=version, document=document, mapping=mapping, score=score
                 )

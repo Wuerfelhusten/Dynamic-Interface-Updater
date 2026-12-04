@@ -34,7 +34,7 @@ class MarkdownReportWriter:
             f"# {report.mod_name}: reskin updated to {report.target_version}",
             "",
             f"Update from version(s) {', '.join(report.source_versions)}, applied "
-            f"with Dynamic Interface Patcher {report.tool_version}. "
+            f"with Dynamic Interface Updater {report.tool_version}. "
             f"{report.conflict_count} conflict(s), {report.problem_count} problem(s).",
             "",
             "| File | Result | Based on | Applied | Conflicts | Problems |",
@@ -43,7 +43,7 @@ class MarkdownReportWriter:
         for file in report.files:
             lines.append(
                 f"| `{file.path}` | {ReportTexts.STATUSES[file.status]} | "
-                f"{file.base_version or '–'} | {file.applied_count} | "
+                f"{file.base_version or '–'} | {file.written_count} | "
                 f"{len(file.conflicts)} | {ReportTexts.count_problems(file)} |"
             )
 
@@ -103,6 +103,11 @@ class MarkdownReportWriter:
                 f"{failure.reason}"
                 for failure in file.failures
             ],
+        )
+        lines += MarkdownReportWriter.__section(
+            "Kept for the reskin",
+            [f"- `{kept.decision.label}`" for kept in file.kept],
+            ReportTexts.KEPT_HINT,
         )
         lines += MarkdownReportWriter.__section(
             "Not verified",

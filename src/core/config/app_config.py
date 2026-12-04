@@ -8,7 +8,7 @@ from cutleast_core_lib.core.utilities.dynamic_default_model import default_facto
 
 class AppConfig(BaseAppConfig):
     """
-    App configuration with DIP's defaults.
+    App configuration with DIU's defaults.
     """
 
     @default_factory("accent_color")
@@ -19,7 +19,7 @@ class AppConfig(BaseAppConfig):
             str: Default accent color.
         """
 
-        return "#0070e0"
+        return "#22e0a1"
 
     @default_factory("log_file_name")
     @classmethod
@@ -29,4 +29,4 @@ class AppConfig(BaseAppConfig):
             str: Default log file name.
         """
 
-        return "DIP.log"
+        return "DIU.log"

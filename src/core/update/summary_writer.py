@@ -57,7 +57,7 @@ class SummaryWriter:
             f"# {package.mod_name}: update to {package.target_version}",
             "",
             f"Updates reskins of version(s) {', '.join(package.source_versions)}. "
-            f"Created with Dynamic Interface Patcher {package.tool_version}.",
+            f"Created with Dynamic Interface Updater {package.tool_version}.",
         ]
         for update_file in package.files:
             lines += ["", *SummaryWriter.__render_file(update_file)]

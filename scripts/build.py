@@ -55,7 +55,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.DEBUG)
 
     config = BuildConfig(
-        exe_stem="DIP",
+        exe_stem="DIU",
         ext_resources_json=Path("res") / "ext_resources.json",
         icon_path=Path("res") / "icons" / "icon.ico",
     )

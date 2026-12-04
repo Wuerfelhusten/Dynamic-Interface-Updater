@@ -72,10 +72,14 @@ class ReskinUpdater:
             UpdateResult: Results of the files and the changed contents.
         """
 
-        files_by_path: dict[str, UpdateFile] = {
-            update_file.path.lower(): update_file
-            for update_file in self.__bundle.package.files
-        }
+        # Files the new version moved are found by their old paths as well.
+        files_by_path: dict[str, UpdateFile] = {}
+        for update_file in self.__bundle.package.files:
+            for source in update_file.sources:
+                if source.path is not None:
+                    files_by_path[source.path.lower()] = update_file
+        for update_file in self.__bundle.package.files:
+            files_by_path[update_file.path.lower()] = update_file
 
         results: list[FileUpdateResult] = []
         outputs: dict[str, bytes] = {}
@@ -99,9 +103,12 @@ class ReskinUpdater:
                 )
                 output = None
 
+            if update_file.path.lower() != path.lower() and not update_file.is_removed:
+                result = result.model_copy(update={"output_path": update_file.path})
+
             results.append(result)
             if output is not None:
-                outputs[path] = output
+                outputs[result.output_path or path] = output
 
         return UpdateResult(files=results, outputs=outputs)
 
@@ -120,6 +127,9 @@ class ReskinUpdater:
             tuple[FileUpdateResult, Optional[bytes]]:
                 The result and the new content, if the file changes.
         """
+
+        if update_file.is_new:
+            return FileUpdateResult(path=path, status=FileUpdateStatus.NewInUpdate), None
 
         if update_file.is_removed or update_file.target_package_path is None:
             return FileUpdateResult(
@@ -324,12 +334,11 @@ class ReskinUpdater:
             base, written, MatchMode.SameLineage
         ).match()
         written_diff: SwfDiff = ElementDiffer(base, written, mapping).diff()
-        checks: dict[tuple[ElementKey, str], MergeDecision] = {
-            (check.key, check.field): check
-            for check in ThreeWayMerger(
-                self.__policy, path, writer.copied_references
-            ).merge(update_diff, written_diff)
-        }
+        checks: dict[ElementKey, dict[str, MergeOutcome]] = {}
+        for check in ThreeWayMerger(self.__policy, path, writer.copied_references).merge(
+            update_diff, written_diff
+        ):
+            checks.setdefault(check.key, {})[check.field] = check.outcome
         failed: set[tuple[ElementKey, str]] = {
             (failure.decision.key, failure.decision.field) for failure in failures
         }
@@ -337,7 +346,6 @@ class ReskinUpdater:
         unverified: list[MergeDecision] = []
         for decision in decisions:
             identity: tuple[ElementKey, str] = (decision.key, decision.field)
-            check: Optional[MergeDecision] = checks.get(identity)
             # Added characters are checked through the elements that use them.
             if (
                 not decision.outcome.writes
@@ -349,10 +357,38 @@ class ReskinUpdater:
             ):
                 continue
 
-            if check is None or check.outcome != MergeOutcome.AlreadyPresent:
+            if not ReskinUpdater.__is_present(decision, checks.get(decision.key, {})):
                 unverified.append(decision)
 
         if unverified:
             self.log.warning(f"{len(unverified)} change(s) of '{path}' not verified.")
 
         return unverified
+
+    @staticmethod
+    def __is_present(decision: MergeDecision, outcomes: dict[str, MergeOutcome]) -> bool:
+        """
+        Checks whether the written file has the result of a decision. A decision about
+        a whole element may come back as decisions about its fields, for example when
+        an element the reskin removed was written back.
+
+        Args:
+            decision (MergeDecision): A written decision.
+            outcomes (dict[str, MergeOutcome]):
+                Fields of the decision's element mapped to the outcomes of merging the
+                update into the written file again.
+
+        Returns:
+            bool: Whether the result is present.
+        """
+
+        if decision.field in outcomes:
+            return outcomes[decision.field] == MergeOutcome.AlreadyPresent
+
+        return (
+            decision.field == MergeDecision.WHOLE_ELEMENT
+            and bool(outcomes)
+            and all(
+                outcome == MergeOutcome.AlreadyPresent for outcome in outcomes.values()
+            )
+        )

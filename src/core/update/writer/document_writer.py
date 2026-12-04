@@ -74,8 +74,9 @@ class DocumentWriter:
 
             index: int = names.index(name)
             if change == ChangeKind.Removed:
-                tag.tags.remove(index)
-                tag.names.remove(index)
+                # JPype gives Java lists Python's `remove`, which removes by value.
+                del tag.tags[index]
+                del tag.names[index]
             else:
                 tag.tags.set(index, jpype.JInt(self.__resolve_export(name)))
             tag.setModified(True)

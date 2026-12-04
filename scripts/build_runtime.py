@@ -2,7 +2,7 @@
 Copyright (c) Modding Forge
 
 Run this script from the project's root folder to build the minimal Java runtime in
-`./res/runtime` that hosts FFDec's libraries. It requires a JDK (17 or newer) with
+`./res/runtime` that hosts FFDec's library. It requires a JDK (17 or newer) with
 `jlink`, found through `JAVA_HOME` or the `PATH`.
 """
 
@@ -18,13 +18,12 @@ RUNTIME_MODULES: list[str] = [
     "java.compiler",
     "java.desktop",
     "java.logging",
-    "java.sql",
     "jdk.unsupported",
     "jdk.zipfs",
 ]
 """
-Java modules of the runtime: the ones the current and the legacy FFDec library need
-(determined with `jdeps`) and `jdk.zipfs`, which JPype needs to look into jar files.
+Java modules of the runtime: the ones FFDec's library needs (determined with `jdeps`)
+and `jdk.zipfs`, which JPype needs to look into jar files.
 """
 
 OUTPUT_FOLDER: Path = Path("res") / "runtime"

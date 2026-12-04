@@ -1,10 +1,10 @@
-Copyright (c) 2024 Cutleast
+Copyright (c) 2024 Cutleast (Dynamic Interface Patcher, the base of this program)
+Copyright (c) 2026 Modding Forge (Dynamic Interface Updater)
 
 Almost all files in this repository are under the license described
-below. The only exceptions are those from JPEXS, 7-zip and xdelta.
-These are licensed under the Copyright (c) 2007 Free Software
-Foundation and have their own respective license file in the folders
-/res/ffdec, /res/7-zip and /res/xdelta.
+below. The only exceptions are those from JPEXS and 7-zip, which have
+their own respective license files in the folders /res/ffdec_lib and
+/res/7-zip.
 =======================================================================
 
                     GNU GENERAL PUBLIC LICENSE

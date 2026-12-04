@@ -28,6 +28,10 @@ class ReportTexts:
         FileUpdateStatus.Replaced: "Replaced by the new version (it was unchanged)",
         FileUpdateStatus.AlreadyUpdated: "Already up to date",
         FileUpdateStatus.NotInUpdate: "Not part of the update, kept",
+        FileUpdateStatus.NewInUpdate: (
+            "Kept: the new version adds its own version of this file, which the "
+            "reskin's file overrides"
+        ),
         FileUpdateStatus.RemovedInUpdate: "Removed in the new version, kept",
         FileUpdateStatus.Failed: "Failed",
     }
@@ -44,6 +48,12 @@ class ReportTexts:
         "restyling to match the reskin."
     )
     """Explanation of the restyle section."""
+
+    KEPT_HINT: str = (
+        "The update removes these parts, but the reskin still uses them, so they were "
+        "kept."
+    )
+    """Explanation of the section with parts kept for the reskin."""
 
     UNMATCHED_HINT: str = (
         "The reskin has no counterpart for these parts of the old version (removed or "

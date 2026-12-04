@@ -81,13 +81,17 @@ class UpdateCreator:
         )
 
         contents: dict[str, bytes] = {}
-        paths: set[str] = set(new_version.files)
+        old_paths: set[str] = set()
         for old_version in old_versions:
-            paths.update(old_version.files)
+            old_paths.update(old_version.files)
+        new_paths: set[str] = set(new_version.files)
+        moves: dict[str, str] = UpdateCreator.__find_moves(
+            old_paths - new_paths, new_paths, old_versions
+        )
 
         files: list[UpdateFile] = [
-            self.__create_file(path, old_versions, new_version, contents)
-            for path in sorted(paths)
+            self.__create_file(path, moves, old_versions, new_version, contents)
+            for path in sorted((old_paths | new_paths) - set(moves))
         ]
         package = UpdatePackage(
             format_version=UpdatePackage.FORMAT_VERSION,
@@ -108,6 +112,7 @@ class UpdateCreator:
     def __create_file(
         self,
         path: str,
+        moves: dict[str, str],
         old_versions: list[ModVersion],
         new_version: ModVersion,
         contents: dict[str, bytes],
@@ -117,6 +122,7 @@ class UpdateCreator:
 
         Args:
             path (str): Path of the file in the mod.
+            moves (dict[str, str]): Old paths of moved files mapped to their new paths.
             old_versions (list[ModVersion]): Old versions of the mod.
             new_version (ModVersion): New version of the mod.
             contents (dict[str, bytes]): Contents of the package; extended in place.
@@ -136,14 +142,22 @@ class UpdateCreator:
             target_document = SwfDocument.from_bytes(target_data)
 
         sources: list[UpdateFileSource] = []
+        old_paths: list[str] = [path] + [
+            old_path for old_path, new_path in moves.items() if new_path == path
+        ]
         for old_version in old_versions:
-            source_data: Optional[bytes] = old_version.files.get(path)
-            if source_data is None:
+            old_path: Optional[str] = next(
+                (candidate for candidate in old_paths if candidate in old_version.files),
+                None,
+            )
+            if old_path is None:
                 continue
 
+            source_data: bytes = old_version.files[old_path]
             sources.append(
                 self.__create_source(
                     path,
+                    None if old_path == path else old_path,
                     old_version.version,
                     source_data,
                     target_data,
@@ -165,6 +179,7 @@ class UpdateCreator:
     def __create_source(
         self,
         path: str,
+        old_path: Optional[str],
         version: str,
         source_data: bytes,
         target_data: Optional[bytes],
@@ -177,6 +192,7 @@ class UpdateCreator:
 
         Args:
             path (str): Path of the file in the mod.
+            old_path (Optional[str]): Path in the old version, if the file moved.
             version (str): Old version of the mod.
             source_data (bytes): Content of the old file.
             target_data (Optional[bytes]): Content of the new file, if any.
@@ -193,6 +209,7 @@ class UpdateCreator:
             self.log.debug(f"'{path}' of version '{version}' is unchanged.")
             return UpdateFileSource(
                 version=version,
+                path=old_path,
                 sha256=sha256,
                 package_path=target_package_path,
                 identical=True,
@@ -203,6 +220,7 @@ class UpdateCreator:
         if target_document is None:
             return UpdateFileSource(
                 version=version,
+                path=old_path,
                 sha256=sha256,
                 package_path=package_path,
                 identical=False,
@@ -217,6 +235,7 @@ class UpdateCreator:
 
         return UpdateFileSource(
             version=version,
+            path=old_path,
             sha256=sha256,
             package_path=package_path,
             identical=False,
@@ -230,6 +249,47 @@ class UpdateCreator:
                 contents,
             ),
         )
+
+    @staticmethod
+    def __find_moves(
+        removed: set[str], new_paths: set[str], old_versions: list[ModVersion]
+    ) -> dict[str, str]:
+        """
+        Finds files the new version moved: a path the new version lacks and a path of
+        the new version with the same file name that no old version has together with
+        it. Names must be unique among both.
+
+        Args:
+            removed (set[str]): Paths of old versions the new version lacks.
+            new_paths (set[str]): Paths of the new version.
+            old_versions (list[ModVersion]): The old versions.
+
+        Returns:
+            dict[str, str]: Old paths mapped to new paths.
+        """
+
+        moves: dict[str, str] = {}
+        for old_path in sorted(removed):
+            name: str = old_path.rsplit("/", 1)[-1]
+            removed_names: list[str] = [
+                path for path in removed if path.rsplit("/", 1)[-1] == name
+            ]
+            candidates: list[str] = [
+                path
+                for path in new_paths
+                if path.rsplit("/", 1)[-1] == name
+                and not any(
+                    old_path in version.files and path in version.files
+                    for version in old_versions
+                )
+            ]
+            if len(removed_names) == 1 and len(candidates) == 1:
+                moves[old_path] = candidates[0]
+
+        if moves:
+            UpdateCreator.log.info(f"Moved file(s): {moves}.")
+
+        return moves
 
     @staticmethod
     def __extract_scripts(

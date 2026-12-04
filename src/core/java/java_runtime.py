@@ -4,7 +4,7 @@ Copyright (c) Modding Forge
 
 import logging
 from pathlib import Path
-from typing import cast, override
+from typing import override
 
 import jpype
 import jpype.config
@@ -97,36 +97,6 @@ class JavaRuntime(Singleton):
             convertStrings=False,
         )
         self.log.info(f"Java virtual machine {jpype.getJVMVersion()} started.")
-
-    def create_class_loader(self, jar_files: list[Path]) -> jpype.JObject:
-        """
-        Creates a class loader for the specified jar files that is isolated from the
-        class path, so that another version of a library on it can be used alongside.
-        Starts the virtual machine if it is not running yet.
-
-        Args:
-            jar_files (list[Path]): Jar files of the library and its dependencies.
-
-        Returns:
-            jpype.JObject: The class loader (`java.net.URLClassLoader`).
-        """
-
-        self.start()
-
-        url_class: jpype.JClass = jpype.JClass("java.net.URL")
-        file_class: jpype.JClass = jpype.JClass("java.io.File")
-        class_loader_class: jpype.JClass = jpype.JClass("java.lang.ClassLoader")
-        url_class_loader_class: jpype.JClass = jpype.JClass("java.net.URLClassLoader")
-
-        # `JArray(<class>)` creates an array class; JPype's annotations call it an array.
-        url_array_class = cast(jpype.JClass, jpype.JArray(url_class))
-        urls: jpype.JObject = url_array_class(
-            [file_class(str(jar_file)).toURI().toURL() for jar_file in jar_files]
-        )
-
-        # The platform class loader as parent provides the Java runtime's classes but
-        # not the class path, which holds the current version of FFDec's library.
-        return url_class_loader_class(urls, class_loader_class.getPlatformClassLoader())
 
     def shutdown(self) -> None:
         """

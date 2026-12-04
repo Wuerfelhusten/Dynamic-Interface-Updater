@@ -13,5 +13,5 @@ __pycache__
 *.prof
 *.qm
 .coverage
-DIP.log
+DIU.log
 /res/runtime

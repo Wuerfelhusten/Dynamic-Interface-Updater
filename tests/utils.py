@@ -10,7 +10,7 @@ from cutleast_core_lib.test.utils import Utils as BaseUtils
 
 class Utils(BaseUtils):
     """
-    Test utilities of the core library, extended by DIP's own needs.
+    Test utilities of the core library, extended by DIU's own needs.
     """
 
     @staticmethod

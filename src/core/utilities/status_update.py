@@ -12,20 +12,20 @@ class StatusUpdate(Enum):
 
     Ready = auto()
     """
-    When Patcher or Patch Creator are ready.
+    When applying or creating an update are ready.
     """
 
     Running = auto()
     """
-    When Patcher or Patch Creator are running.
+    When applying or creating an update are running.
     """
 
     Failed = auto()
     """
-    When Patcher or Patch Creator failed.
+    When applying or creating an update failed.
     """
 
     Successful = auto()
     """
-    When Patcher or Patch Creator succeeded.
+    When applying or creating an update succeeded.
     """

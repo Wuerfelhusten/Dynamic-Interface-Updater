@@ -6,9 +6,9 @@
             "type": "shell",
             "command": "pyside6-rcc",
             "args": [
-                "${workspaceFolder:Dynamic-Interface-Patcher}/res/resources.qrc",
+                "${workspaceFolder:Dynamic-Interface-Updater}/res/resources.qrc",
                 "-o",
-                "${workspaceFolder:Dynamic-Interface-Patcher}/src/resources_rc.py"
+                "${workspaceFolder:Dynamic-Interface-Updater}/src/resources_rc.py"
             ],
             "problemMatcher": [],
             "detail": "Compiles Qt resource file."

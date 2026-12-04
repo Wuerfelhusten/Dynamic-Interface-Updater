@@ -195,8 +195,9 @@ class CharacterMatcher:
 
     def __match_children(self) -> bool:
         """
-        Matches the characters placed on matched timelines, first by unique instance
-        names, then by frame and depth.
+        Matches the characters placed on matched timelines: by instance names unique in
+        the whole timeline, then by instance names unique in a frame, then by frame and
+        depth, unless both placements carry different instance names.
 
         Returns:
             bool: Whether a match was added.
@@ -210,42 +211,96 @@ class CharacterMatcher:
                 continue
 
             self.__expanded_timelines.add(source_id)
+            source: CharacterMatcher.__Placements = CharacterMatcher.__collect(
+                self.__source, source_id
+            )
+            target: CharacterMatcher.__Placements = CharacterMatcher.__collect(
+                self.__target, target_id
+            )
 
-            source_names: dict[str, set[int]] = defaultdict(set)
-            source_slots: dict[tuple[int, int], int] = {}
-            for placement in self.__source.get_placements(source_id):
-                source_slots[(placement.frame, placement.depth)] = placement.character_id
-                if placement.instance_name is not None:
-                    source_names[placement.instance_name].add(placement.character_id)
-
-            target_names: dict[str, set[int]] = defaultdict(set)
-            target_slots: dict[tuple[int, int], int] = {}
-            for placement in self.__target.get_placements(target_id):
-                target_slots[(placement.frame, placement.depth)] = placement.character_id
-                if placement.instance_name is not None:
-                    target_names[placement.instance_name].add(placement.character_id)
-
-            for name, source_ids in source_names.items():
-                target_ids: set[int] = target_names.get(name, set())
-                if len(source_ids) == 1 and len(target_ids) == 1:
-                    found = (
-                        self.__add(
-                            next(iter(source_ids)),
-                            next(iter(target_ids)),
-                            MatchRule.InstanceName,
+            for source_names, target_names in (
+                (source.names, target.names),
+                (source.frame_names, target.frame_names),
+            ):
+                for name, source_ids in source_names.items():
+                    target_ids: set[int] = target_names.get(name, set())
+                    if len(source_ids) == 1 and len(target_ids) == 1:
+                        found = (
+                            self.__add(
+                                next(iter(source_ids)),
+                                next(iter(target_ids)),
+                                MatchRule.InstanceName,
+                            )
+                            or found
                         )
-                        or found
-                    )
 
-            for slot, source_child_id in source_slots.items():
-                target_child_id: Optional[int] = target_slots.get(slot)
-                if target_child_id is not None:
-                    found = (
-                        self.__add(source_child_id, target_child_id, MatchRule.Slot)
-                        or found
-                    )
+            for slot, (source_child_id, source_name) in source.slots.items():
+                target_slot: Optional[tuple[int, Optional[str]]] = target.slots.get(slot)
+                if target_slot is None:
+                    continue
+
+                target_child_id, target_name = target_slot
+                # Different instances that took over a depth are no counterparts.
+                if source_name and target_name and source_name != target_name:
+                    continue
+
+                found = (
+                    self.__add(source_child_id, target_child_id, MatchRule.Slot) or found
+                )
 
         return found
+
+    class __Placements:
+        """
+        Placements of a timeline, indexed for matching.
+        """
+
+        names: dict[object, set[int]]
+        """Instance names mapped to the characters placed under them."""
+
+        frame_names: dict[object, set[int]]
+        """Frames with instance names mapped to the characters placed under them."""
+
+        slots: dict[tuple[int, int], tuple[int, Optional[str]]]
+        """Frames with depths mapped to the placed characters and instance names."""
+
+        def __init__(self) -> None:
+            """
+            Starts without placements.
+            """
+
+            self.names = defaultdict(set)
+            self.frame_names = defaultdict(set)
+            self.slots = {}
+
+    @staticmethod
+    def __collect(
+        document: SwfDocument, timeline_id: int
+    ) -> "CharacterMatcher.__Placements":
+        """
+        Indexes the placements of a timeline.
+
+        Args:
+            document (SwfDocument): The file.
+            timeline_id (int): Id of the timeline.
+
+        Returns:
+            CharacterMatcher.__Placements: The indexed placements.
+        """
+
+        placements = CharacterMatcher.__Placements()
+        for placement in document.get_placements(timeline_id):
+            placements.slots[(placement.frame, placement.depth)] = (
+                placement.character_id,
+                placement.instance_name,
+            )
+            if placement.instance_name is not None:
+                placements.names[placement.instance_name].add(placement.character_id)
+                placements.frame_names[(placement.frame, placement.instance_name)].add(
+                    placement.character_id
+                )
+
+        return placements
 
     def __match_fingerprints(self) -> bool:
         """

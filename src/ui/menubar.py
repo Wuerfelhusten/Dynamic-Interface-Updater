@@ -25,13 +25,7 @@ class MenuBar(QMenuBar):
     about_qt_signal = Signal()
     """Signal emitted when the user clicks on the about Qt button."""
 
-    DISCORD_URL: str = "https://discord.gg/pqEHdWDf8z"
-    """URL to our Discord server."""
-
-    NEXUSMODS_URL: str = "https://www.nexusmods.com/skyrimspecialedition/mods/96891"
-    """URL to DIP's Nexus Mods page."""
-
-    GITHUB_URL: str = "https://github.com/Cutleast/Dynamic-Interface-Patcher"
+    GITHUB_URL: str = "https://github.com/Wuerfelhusten/Dynamic-Interface-Patcher"
     """URL to the GitHub repository."""
 
     @override
@@ -52,18 +46,6 @@ class MenuBar(QMenuBar):
     def __init_help_menu(self) -> None:
         help_menu = Menu(title=self.tr("Help"))
         self.addMenu(help_menu)
-
-        discord_action = help_menu.addAction(
-            self.tr("Get support on our Discord server...")
-        )
-        discord_action.setIcon(IconProvider.get_icon("discord"))
-        discord_action.setToolTip(MenuBar.DISCORD_URL)
-        discord_action.triggered.connect(lambda: webbrowser.open(MenuBar.DISCORD_URL))
-
-        nm_action = help_menu.addAction(self.tr("Open mod page on Nexus Mods..."))
-        nm_action.setIcon(IconProvider.get_icon("nexus_mods"))
-        nm_action.setToolTip(MenuBar.NEXUSMODS_URL)
-        nm_action.triggered.connect(lambda: webbrowser.open(MenuBar.NEXUSMODS_URL))
 
         github_action = help_menu.addAction(self.tr("View source code on GitHub..."))
         github_action.setIcon(IconProvider.get_qta_icon("mdi6.github"))

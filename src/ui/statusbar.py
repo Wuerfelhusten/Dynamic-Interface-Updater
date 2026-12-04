@@ -13,7 +13,11 @@ class StatusBar(QStatusBar):
     Status bar for main window.
     """
 
-    DOCS_URL: str = "https://github.com/Cutleast/Dynamic-Interface-Patcher/blob/main/DOCUMENTATION.md"
+    DOCS_URL: str = (
+        "https://github.com/Wuerfelhusten/Dynamic-Interface-Patcher/blob/"
+        "reskin-updater/README.md"
+    )
+    """URL to DIU's documentation."""
 
     @override
     def __init__(self) -> None:
@@ -21,7 +25,7 @@ class StatusBar(QStatusBar):
 
         docs_label = QLabel(
             self.tr(
-                "Interested in creating own patches? Read the documentation "
+                "How to create and apply updates: read the documentation "
                 "<a href='{0}'>here</a>."
             ).format(StatusBar.DOCS_URL)
         )

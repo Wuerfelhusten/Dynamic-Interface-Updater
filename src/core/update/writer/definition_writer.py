@@ -104,7 +104,9 @@ class DefinitionWriter:
 
             if reskin_id in used:
                 failures.append(
-                    WriteFailure(decision=decision, reason="Still used by the reskin.")
+                    WriteFailure(
+                        decision=decision, reason="Still used by the reskin.", kept=True
+                    )
                 )
                 continue
 
@@ -133,7 +135,16 @@ class DefinitionWriter:
             KeyError: When the character is missing in the reskin or the new version.
         """
 
-        reskin_id, update_id = self.__get_ids(base_id)
+        update_id: Optional[int] = self.__update_mapping.get_target(base_id)
+        if update_id is None:
+            raise KeyError(f"Character {base_id} is missing in the update.")
+
+        reskin_id: Optional[int] = self.__copier.get_reskin_id(base_id)
+        if reskin_id is None:
+            # The reskin removed or rebuilt the character; the update brings it back.
+            self.__copier.copy(update_id)
+            return
+
         old_tag: jpype.JObject = self.__copier.get_reskin_tag(reskin_id)
         references: list[int] = self.__update.get_references(update_id)
         targets: list[int] = [
@@ -272,8 +283,24 @@ class DefinitionWriter:
 
         swf: jpype.JObject = self.__reskin.swf
         swf.updateCharacters()
+        character_id_tag: jpype.JClass = jpype.JClass(
+            "com.jpexs.decompiler.flash.tags.base.CharacterIdTag"
+        )
+        defining_tag: jpype.JClass = jpype.JClass(
+            "com.jpexs.decompiler.flash.tags.base.CharacterTag"
+        )
+        placement_tag: jpype.JClass = jpype.JClass(
+            "com.jpexs.decompiler.flash.tags.base.PlaceObjectTypeTag"
+        )
         used: jpype.JObject = jpype.JClass("java.util.HashSet")()
         for tag in swf.getTags():
+            # Class scripts and attachments only refer to their own character.
+            if character_id_tag.class_.isInstance(tag) and not (
+                defining_tag.class_.isInstance(tag)
+                or placement_tag.class_.isInstance(tag)
+            ):
+                continue
+
             tag.getNeededCharacters(used, jpype.JClass("java.util.HashSet")(), swf)
             if str(tag.getTagName()) == "ExportAssets":
                 for character_id in tag.tags:

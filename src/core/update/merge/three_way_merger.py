@@ -10,6 +10,7 @@ from core.update.element.diff_context import DiffContext
 from core.update.element.element_change import ElementChange
 from core.update.element.element_key import ElementKey
 from core.update.element.element_kind import ElementKind
+from core.update.element.field_change import FieldChange
 from core.update.element.swf_diff import SwfDiff
 
 from .conflict_choice import ConflictChoice
@@ -29,6 +30,7 @@ class ThreeWayMerger:
     __policy: MergePolicy
     __file_path: str
     __update_references: dict[str, str]
+    __shortened_timelines: dict[int, int]
 
     def __init__(
         self,
@@ -50,6 +52,7 @@ class ThreeWayMerger:
         self.__policy = policy
         self.__file_path = file_path
         self.__update_references = update_references or {}
+        self.__shortened_timelines = {}
 
     def merge(self, update_diff: SwfDiff, reskin_diff: SwfDiff) -> list[MergeDecision]:
         """
@@ -70,6 +73,10 @@ class ThreeWayMerger:
             for change in reskin_diff.changes
             if not ThreeWayMerger.__is_added_character(change)
         }
+
+        self.__shortened_timelines = ThreeWayMerger.__find_shortened_timelines(
+            update_diff, reskin_diff
+        )
 
         decisions: list[MergeDecision] = []
         for change in update_diff.changes:
@@ -258,15 +265,59 @@ class ThreeWayMerger:
             MergeOutcome: Outcome chosen by the policy.
         """
 
-        choice: ConflictChoice = self.__policy.choose(
-            self.__get_conflict_id(update.key, name)
+        conflict_id: str = self.__get_conflict_id(update.key, name)
+        choice: ConflictChoice = self.__policy.choose(conflict_id)
+        # Frames the reskin cut from a timeline would have to be restored to apply the
+        # update there; unless decided otherwise, the reskin's cut stays.
+        frame_count: Optional[int] = self.__shortened_timelines.get(
+            update.key.character_id
         )
+        if (
+            frame_count is not None
+            and update.key.frame is not None
+            and update.key.frame > frame_count
+        ):
+            choice = self.__policy.choices.get(conflict_id, ConflictChoice.Reskin)
 
         return (
             MergeOutcome.ConflictUpdate
             if choice == ConflictChoice.Update
             else MergeOutcome.ConflictReskin
         )
+
+    @staticmethod
+    def __find_shortened_timelines(
+        update_diff: SwfDiff, reskin_diff: SwfDiff
+    ) -> dict[int, int]:
+        """
+        Finds timelines the reskin shortened while the update kept their length.
+
+        Args:
+            update_diff (SwfDiff): Changes from the old to the new version.
+            reskin_diff (SwfDiff): Changes from the old version to the reskin.
+
+        Returns:
+            dict[int, int]: Ids of the timelines mapped to their frame counts in the
+                reskin.
+        """
+
+        update_counts: set[int] = {
+            change.key.character_id
+            for change in update_diff.get_changes(ElementKind.FrameCount)
+        }
+        shortened: dict[int, int] = {}
+        for change in reskin_diff.get_changes(ElementKind.FrameCount):
+            frames: Optional[FieldChange] = change.fields.get("frames")
+            if (
+                frames is not None
+                and frames.before is not None
+                and frames.after is not None
+                and int(frames.after) < int(frames.before)
+                and change.key.character_id not in update_counts
+            ):
+                shortened[change.key.character_id] = int(frames.after)
+
+        return shortened
 
     @staticmethod
     def __merge_parts(

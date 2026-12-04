@@ -144,7 +144,8 @@ class UpdateReportBuilder:
                 for decision in result.decisions
                 if decision.key.kind in UpdateCreator.SCRIPT_KINDS
             ],
-            failures=result.failures,
+            failures=[failure for failure in result.failures if not failure.kept],
+            kept=[failure for failure in result.failures if failure.kept],
             unverified=result.unverified,
             unmatched_base=result.unmatched_base,
             reskin_changes=result.reskin_changes,

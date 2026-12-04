@@ -23,6 +23,9 @@ class FileUpdateResult(BaseModel, frozen=True):
     status: FileUpdateStatus
     """What happened to the file."""
 
+    output_path: Optional[str] = None
+    """Path of the file in the new version, if the update moved it."""
+
     base_version: Optional[str] = None
     """Old version of the mod the reskin was recognized as based on."""
 

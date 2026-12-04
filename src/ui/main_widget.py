@@ -22,14 +22,12 @@ from PySide6.QtWidgets import (
 )
 
 from core.config.config import Config
-from core.config.patch_creator_config import PatchCreatorConfig
-from core.patch_creator.patch_creator import PatchCreator
-from core.patcher.patcher import Patcher
+from core.update.update_service import UpdateService
 from core.utilities.status_update import StatusUpdate
 
 from .base_tab import BaseTab
-from .patch_creator_widget import PatchCreatorWidget
-from .patcher_widget import PatcherWidget
+from .update_creator_widget import UpdateCreatorWidget
+from .updater_widget import UpdaterWidget
 
 
 class MainWidget(QWidget):
@@ -41,15 +39,14 @@ class MainWidget(QWidget):
 
     logger: Logger
     config: Config
-    patch_creator_config: PatchCreatorConfig
-    patcher: Patcher
-    patch_creator: PatchCreator
+    service: UpdateService
 
     __vlayout: QVBoxLayout
 
     __tab_widget: QTabWidget
-    __patcher_widget: PatcherWidget
-    __patch_creator_widget: PatchCreatorWidget
+    __updater_widget: UpdaterWidget
+    __update_creator_widget: UpdateCreatorWidget
+    __valid_tabs: dict[int, bool]
     __protocol_widget: QTextEdit
     __progress_bar: QProgressBar
     __run_button: QPushButton
@@ -61,44 +58,37 @@ class MainWidget(QWidget):
         self,
         logger: Logger,
         config: Config,
-        patch_creator_config: PatchCreatorConfig,
-        patcher: Patcher,
-        patch_creator: PatchCreator,
+        tool_version: str,
     ) -> None:
         """
         Args:
             logger (Logger): Application logger.
             config (Config): General configuration.
-            patch_creator_config (PatchCreatorConfig): Patch creator configuration.
-            patcher (Patcher): The patcher.
-            patch_creator (PatchCreator): The patch creator.
+            tool_version (str): Version of DIU.
         """
 
         super().__init__()
 
         self.logger = logger
         self.config = config
-        self.patch_creator_config = patch_creator_config
-        self.patcher = patcher
-        self.patch_creator = patch_creator
+        self.service = UpdateService(tool_version)
+        self.__valid_tabs = {}
 
         self.__init_ui()
 
-        self.__patcher_widget.status_signal.connect(self.__handle_status_update)
-        self.__patch_creator_widget.status_signal.connect(self.__handle_status_update)
+        for index, tab in enumerate(
+            (self.__updater_widget, self.__update_creator_widget)
+        ):
+            tab.status_signal.connect(self.__handle_status_update)
+            tab.valid_signal.connect(
+                lambda valid, index=index: self.__set_tab_valid(index, valid)
+            )
+        self.__tab_widget.currentChanged.connect(lambda _: self.__update_run_button())
         self.logger.set_callback(self.log_signal.emit)
         self.log_signal.connect(self.__handle_log_message)
         self.incr_progress_signal.connect(
             lambda: self.__progress_bar.setValue(self.__progress_bar.value() + 1)
         )
-
-        if (
-            self.config.auto_patch
-            and self.config.patch_path is not None
-            and self.config.original_path is not None
-        ):
-            self.log.info("Patching automatically...")
-            self.__patcher_widget.run()
 
     def __init_ui(self) -> None:
         self.__vlayout = QVBoxLayout()
@@ -115,13 +105,11 @@ class MainWidget(QWidget):
         self.__tab_widget.tabBar().setDocumentMode(True)
         self.__vlayout.addWidget(self.__tab_widget)
 
-        self.__patcher_widget = PatcherWidget(self.config, self.patcher)
-        self.__tab_widget.addTab(self.__patcher_widget, "Patcher")
+        self.__updater_widget = UpdaterWidget(self.config, self.service)
+        self.__tab_widget.addTab(self.__updater_widget, self.tr("Apply Update"))
 
-        self.__patch_creator_widget = PatchCreatorWidget(
-            self.config, self.patch_creator_config, self.patch_creator
-        )
-        self.__tab_widget.addTab(self.__patch_creator_widget, "Patch Creator")
+        self.__update_creator_widget = UpdateCreatorWidget(self.service)
+        self.__tab_widget.addTab(self.__update_creator_widget, self.tr("Create Update"))
 
     def __init_protocol_widget(self) -> None:
         self.__protocol_widget = QTextEdit()
@@ -147,7 +135,7 @@ class MainWidget(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
         self.__run_button.clicked.connect(self.__run)
-        self.__patcher_widget.valid_signal.connect(self.__run_button.setEnabled)
+        self.__run_button.setEnabled(False)
         hlayout.addWidget(self.__run_button)
 
         copy_log_button = CopyButton()
@@ -158,6 +146,27 @@ class MainWidget(QWidget):
             )
         )
         hlayout.addWidget(copy_log_button)
+
+    def __set_tab_valid(self, index: int, valid: bool) -> None:
+        """
+        Records whether the input of a tab is valid.
+
+        Args:
+            index (int): Index of the tab.
+            valid (bool): Whether its input is valid.
+        """
+
+        self.__valid_tabs[index] = valid
+        self.__update_run_button()
+
+    def __update_run_button(self) -> None:
+        """
+        Enables the run button if the current tab's input is valid.
+        """
+
+        self.__run_button.setEnabled(
+            self.__valid_tabs.get(self.__tab_widget.currentIndex(), False)
+        )
 
     def __handle_log_message(self, text: str) -> None:
         self.__protocol_widget.insertPlainText(text)
@@ -201,6 +210,7 @@ class MainWidget(QWidget):
                 self.__run_button.clicked.connect(self.__run)
 
                 self.__tab_widget.setDisabled(False)
+                self.__update_run_button()
 
         self.update()
 

@@ -34,6 +34,8 @@ class UpdateResult(BaseModel, frozen=True):
         """Whether a file or a change could not be updated or verified."""
 
         return any(
-            file.status == FileUpdateStatus.Failed or file.failures or file.unverified
+            file.status == FileUpdateStatus.Failed
+            or any(not failure.kept for failure in file.failures)
+            or file.unverified
             for file in self.files
         )
