@@ -22,17 +22,36 @@ class HtmlReportWriter:
     """
 
     STYLE: str = """
-body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 70rem;
-       padding: 0 1rem; line-height: 1.45; color: #1d1d1f; background: #fafafa; }
-h1 { font-size: 1.6rem; } h2 { margin-top: 2.5rem; border-bottom: 1px solid #ccc; }
-code { background: #ececec; padding: 0 .25rem; border-radius: 3px; }
-table { border-collapse: collapse; }
-td, th { border: 1px solid #ccc; padding: .3rem .6rem; }
-th { background: #ececec; text-align: left; }
-.hint { color: #555; } .warning { background: #fff4d6; padding: .5rem .8rem; }
-.error { background: #ffe1e1; padding: .5rem .8rem; }
-pre { background: #f0f0f0; padding: .6rem; overflow-x: auto; font-size: .85rem; }
-.add { color: #116611; } .del { color: #a01010; } .hunk { color: #666; }
+:root { color-scheme: dark; --accent: #22e0a1; --accent-soft: rgba(34, 224, 161, .12);
+        --text: #e4ebe8; --muted: #95a39d; --line: #2b3330; --panel: #1a201e;
+        --code: #232b28; }
+body { font-family: "Segoe UI", system-ui, sans-serif; margin: 2rem auto;
+       max-width: 72rem; padding: 0 1.2rem 3rem; line-height: 1.5; color: var(--text);
+       background: #121615; }
+h1 { font-size: 1.65rem; color: var(--accent); margin-bottom: .3rem; }
+h2 { margin-top: 2.6rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+h3 { color: var(--accent); font-size: 1.05rem; margin-top: 1.6rem; }
+h4 { margin-bottom: .4rem; }
+a { color: var(--accent); }
+code { background: var(--code); color: #c9f7e7; padding: .05rem .3rem;
+       border-radius: 4px; font-size: .9em; }
+table { border-collapse: collapse; margin-top: 1rem; width: 100%; }
+td, th { border: 1px solid var(--line); padding: .4rem .7rem; text-align: left; }
+th { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+td { background: var(--panel); }
+ul { padding-left: 1.3rem; } li { margin: .15rem 0; }
+strong { color: var(--accent); }
+.hint { color: var(--muted); }
+.warning { background: rgba(224, 180, 34, .12); border-left: 3px solid #e0b422;
+           padding: .5rem .9rem; border-radius: 4px; }
+.error { background: rgba(224, 85, 85, .13); border-left: 3px solid #e05555;
+         padding: .5rem .9rem; border-radius: 4px; }
+details { margin: .4rem 0; }
+summary { cursor: pointer; color: var(--accent); }
+summary:hover { text-decoration: underline; }
+pre { background: #0e1110; border: 1px solid var(--line); border-radius: 6px;
+      padding: .7rem; overflow-x: auto; font-size: .85rem; }
+.add { color: var(--accent); } .del { color: #ff7070; } .hunk { color: var(--muted); }
 """
     """Style sheet of the page."""
 
