@@ -1,0 +1,365 @@
+"""
+Copyright (c) Modding Forge
+"""
+
+import logging
+from collections import Counter, defaultdict
+from typing import Optional
+
+from .character_mapping import CharacterMapping
+from .match_mode import MatchMode
+from .match_rule import MatchRule
+from .swf_document import SwfDocument
+from .tag_fingerprint import TagFingerprint
+
+
+class CharacterMatcher:
+    """
+    Matches the characters of two SWF files without relying on their ids, which Flash
+    changes on every build. Rules are applied repeatedly until no further match is
+    found; ambiguous characters stay unmatched instead of being guessed.
+    """
+
+    log: logging.Logger = logging.getLogger("CharacterMatcher")
+
+    __source: SwfDocument
+    __target: SwfDocument
+    __mode: MatchMode
+    __pairs: dict[int, int]
+    __matched_targets: set[int]
+    __rules: dict[int, MatchRule]
+    __contradictions: dict[int, int]
+    __expanded_timelines: set[int]
+    __source_fingerprints: dict[int, str]
+    __target_fingerprints: dict[int, str]
+
+    def __init__(
+        self, source: SwfDocument, target: SwfDocument, mode: MatchMode
+    ) -> None:
+        """
+        Args:
+            source (SwfDocument): File whose characters are matched.
+            target (SwfDocument): File the characters are matched in.
+            mode (MatchMode): Relation between both files.
+        """
+
+        self.__source = source
+        self.__target = target
+        self.__mode = mode
+        self.__pairs = {}
+        self.__matched_targets = set()
+        self.__rules = {}
+        self.__contradictions = {}
+        self.__expanded_timelines = set()
+        self.__source_fingerprints = {}
+        self.__target_fingerprints = {}
+
+    def match(self) -> CharacterMapping:
+        """
+        Matches the characters of both files.
+
+        Returns:
+            CharacterMapping: The result.
+        """
+
+        self.__pairs = {SwfDocument.ROOT_ID: SwfDocument.ROOT_ID}
+        self.__matched_targets = {SwfDocument.ROOT_ID}
+        self.__rules = {}
+        self.__contradictions = {}
+        self.__expanded_timelines = set()
+
+        if self.__mode == MatchMode.SameLineage:
+            self.__match_same_ids()
+
+        self.__match_names()
+
+        found: bool = True
+        while found:
+            # Every rule runs in each pass; a match of one rule can enable the others.
+            found_leaves: bool = self.__match_leaf_contents()
+            found_children: bool = self.__match_children()
+            found_fingerprints: bool = self.__match_fingerprints()
+            found = found_leaves or found_children or found_fingerprints
+
+        mapping = CharacterMapping(
+            pairs={
+                source_id: target_id
+                for source_id, target_id in self.__pairs.items()
+                if source_id != SwfDocument.ROOT_ID
+            },
+            rules=dict(self.__rules),
+            unmatched_source=[
+                source_id
+                for source_id in self.__source.character_ids
+                if source_id not in self.__pairs
+            ],
+            unmatched_target=[
+                target_id
+                for target_id in self.__target.character_ids
+                if target_id not in self.__matched_targets
+            ],
+            contradictions=dict(self.__contradictions),
+        )
+
+        self.log.debug(
+            f"Matched {len(mapping.pairs)} of {len(self.__source.character_ids)} "
+            f"character(s) ({dict(Counter(mapping.rules.values()))}); "
+            f"{len(mapping.unmatched_source)} unmatched in the source, "
+            f"{len(mapping.unmatched_target)} in the target."
+        )
+
+        return mapping
+
+    def __add(self, source_id: int, target_id: int, rule: MatchRule) -> bool:
+        """
+        Adds a match unless one of both characters is matched already or their types
+        differ. Records names that contradict an earlier match.
+
+        Args:
+            source_id (int): Id of the source character.
+            target_id (int): Id of the target character.
+            rule (MatchRule): Rule that matched both.
+
+        Returns:
+            bool: Whether the match was added.
+        """
+
+        if source_id in self.__pairs or target_id in self.__matched_targets:
+            if rule == MatchRule.Name and self.__pairs.get(source_id) != target_id:
+                self.__contradictions[source_id] = target_id
+
+            return False
+
+        if self.__source.get_type(source_id) != self.__target.get_type(target_id):
+            return False
+
+        self.__pairs[source_id] = target_id
+        self.__matched_targets.add(target_id)
+        self.__rules[source_id] = rule
+
+        return True
+
+    def __match_same_ids(self) -> None:
+        """
+        Matches characters with equal ids, for files of the same lineage.
+        """
+
+        for character_id in set(self.__source.character_ids) & set(
+            self.__target.character_ids
+        ):
+            self.__add(character_id, character_id, MatchRule.SameId)
+
+    def __match_names(self) -> None:
+        """
+        Matches exported and imported characters by their names.
+        """
+
+        source_ids: set[int] = set(self.__source.character_ids)
+        target_ids: set[int] = set(self.__target.character_ids)
+
+        for source_names, target_names in (
+            (self.__source.exports, self.__target.exports),
+            (self.__source.imports, self.__target.imports),
+        ):
+            for name, source_id in source_names.items():
+                target_id: Optional[int] = target_names.get(name)
+                if target_id in target_ids and source_id in source_ids:
+                    self.__add(source_id, target_id, MatchRule.Name)
+
+    def __match_leaf_contents(self) -> bool:
+        """
+        Matches unmatched characters without references by their content, if it is
+        unique in both files.
+
+        Returns:
+            bool: Whether a match was added.
+        """
+
+        source_leaves: dict[bytes, list[int]] = self.__group_leaves(
+            self.__source, set(self.__pairs)
+        )
+        target_leaves: dict[bytes, list[int]] = self.__group_leaves(
+            self.__target, self.__matched_targets
+        )
+
+        found: bool = False
+        for content, source_ids in source_leaves.items():
+            target_ids: list[int] = target_leaves.get(content, [])
+            if len(source_ids) == 1 and len(target_ids) == 1:
+                found = (
+                    self.__add(source_ids[0], target_ids[0], MatchRule.LeafContent)
+                    or found
+                )
+
+        return found
+
+    def __match_children(self) -> bool:
+        """
+        Matches the characters placed on matched timelines, first by unique instance
+        names, then by frame and depth.
+
+        Returns:
+            bool: Whether a match was added.
+        """
+
+        found: bool = False
+        for source_id, target_id in list(self.__pairs.items()):
+            if source_id in self.__expanded_timelines or not self.__source.is_timeline(
+                source_id
+            ):
+                continue
+
+            self.__expanded_timelines.add(source_id)
+
+            source_names: dict[str, set[int]] = defaultdict(set)
+            source_slots: dict[tuple[int, int], int] = {}
+            for placement in self.__source.get_placements(source_id):
+                source_slots[(placement.frame, placement.depth)] = placement.character_id
+                if placement.instance_name is not None:
+                    source_names[placement.instance_name].add(placement.character_id)
+
+            target_names: dict[str, set[int]] = defaultdict(set)
+            target_slots: dict[tuple[int, int], int] = {}
+            for placement in self.__target.get_placements(target_id):
+                target_slots[(placement.frame, placement.depth)] = placement.character_id
+                if placement.instance_name is not None:
+                    target_names[placement.instance_name].add(placement.character_id)
+
+            for name, source_ids in source_names.items():
+                target_ids: set[int] = target_names.get(name, set())
+                if len(source_ids) == 1 and len(target_ids) == 1:
+                    found = (
+                        self.__add(
+                            next(iter(source_ids)),
+                            next(iter(target_ids)),
+                            MatchRule.InstanceName,
+                        )
+                        or found
+                    )
+
+            for slot, source_child_id in source_slots.items():
+                target_child_id: Optional[int] = target_slots.get(slot)
+                if target_child_id is not None:
+                    found = (
+                        self.__add(source_child_id, target_child_id, MatchRule.Slot)
+                        or found
+                    )
+
+        return found
+
+    def __match_fingerprints(self) -> bool:
+        """
+        Matches unmatched characters whose content is equal after mapping their
+        references, if the fingerprint is unique among the unmatched characters.
+
+        Returns:
+            bool: Whether a match was added.
+        """
+
+        source_groups: dict[tuple[str, str], list[int]] = defaultdict(list)
+        for source_id in self.__source.character_ids:
+            if source_id in self.__pairs or not self.__source.has_definition(source_id):
+                continue
+
+            fingerprint: Optional[str] = self.__get_source_fingerprint(source_id)
+            if fingerprint is not None:
+                source_groups[(self.__source.get_type(source_id), fingerprint)].append(
+                    source_id
+                )
+
+        if not source_groups:
+            return False
+
+        target_groups: dict[tuple[str, str], list[int]] = defaultdict(list)
+        for target_id in self.__target.character_ids:
+            if target_id in self.__matched_targets or not self.__target.has_definition(
+                target_id
+            ):
+                continue
+
+            target_groups[
+                (
+                    self.__target.get_type(target_id),
+                    self.__get_target_fingerprint(target_id),
+                )
+            ].append(target_id)
+
+        found: bool = False
+        for key, source_ids in source_groups.items():
+            target_ids: list[int] = target_groups.get(key, [])
+            if len(source_ids) == 1 and len(target_ids) == 1:
+                found = (
+                    self.__add(source_ids[0], target_ids[0], MatchRule.Fingerprint)
+                    or found
+                )
+
+        return found
+
+    def __get_source_fingerprint(self, source_id: int) -> Optional[str]:
+        """
+        Gets the fingerprint of a source character with its references mapped to the
+        target. Cached once all references are matched, as matches never change.
+
+        Args:
+            source_id (int): Id of the source character.
+
+        Returns:
+            Optional[str]: The fingerprint, or None while a reference is unmatched.
+        """
+
+        if source_id not in self.__source_fingerprints:
+            fingerprint: Optional[str] = TagFingerprint.compute(
+                self.__source, source_id, self.__pairs
+            )
+            if fingerprint is None:
+                return None
+
+            self.__source_fingerprints[source_id] = fingerprint
+
+        return self.__source_fingerprints[source_id]
+
+    def __get_target_fingerprint(self, target_id: int) -> str:
+        """
+        Gets the (cached) fingerprint of a target character.
+
+        Args:
+            target_id (int): Id of the target character.
+
+        Returns:
+            str: The fingerprint.
+        """
+
+        if target_id not in self.__target_fingerprints:
+            fingerprint: Optional[str] = TagFingerprint.compute(self.__target, target_id)
+            # Without a mapping, the fingerprint is always computed.
+            self.__target_fingerprints[target_id] = fingerprint or ""
+
+        return self.__target_fingerprints[target_id]
+
+    @staticmethod
+    def __group_leaves(
+        document: SwfDocument, matched_ids: set[int]
+    ) -> dict[bytes, list[int]]:
+        """
+        Groups the unmatched characters without references by their content.
+
+        Args:
+            document (SwfDocument): File of the characters.
+            matched_ids (set[int]): Ids of the file that are matched already.
+
+        Returns:
+            dict[bytes, list[int]]: Contents mapped to the ids of the characters.
+        """
+
+        groups: dict[bytes, list[int]] = defaultdict(list)
+        for character_id in document.character_ids:
+            if (
+                character_id in matched_ids
+                or not document.has_definition(character_id)
+                or document.get_references(character_id)
+            ):
+                continue
+
+            groups[document.get_content(character_id)].append(character_id)
+
+        return groups
