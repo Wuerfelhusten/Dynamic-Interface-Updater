@@ -15,6 +15,7 @@ from core.update.element.element_kind import ElementKind
 from core.update.merge.merge_decision import MergeDecision
 
 from .character_copier import CharacterCopier
+from .structure_merger import StructureMerger
 from .write_failure import WriteFailure
 
 
@@ -75,7 +76,9 @@ class DefinitionWriter:
         elif kind == ElementKind.Character:
             self.__replace_character(decision.key.character_id)
         elif kind == ElementKind.Text:
-            self.__set_text_field(decision.key.character_id, decision.field)
+            self.__set_text_field(
+                decision.key.character_id, decision.field, decision.parts
+            )
         elif kind == ElementKind.Attachment:
             self.__write_attachment(decision)
         elif kind == ElementKind.ClassScript:
@@ -145,13 +148,16 @@ class DefinitionWriter:
         self.__reskin.swf.replaceTag(old_tag, tag)
         self.__copier.set_reskin_tag(reskin_id, tag)
 
-    def __set_text_field(self, base_id: int, field: str) -> None:
+    def __set_text_field(self, base_id: int, field: str, parts: list[str]) -> None:
         """
         Sets a property of a text field to the new version's value.
 
         Args:
             base_id (int): Id of the text field in the old version.
             field (str): Name of the property.
+            parts (list[str]):
+                Parts of a structured value (like the bounds) to take from the new
+                version; empty to take the whole value.
 
         Raises:
             KeyError: When the text field is missing in the reskin or the new version.
@@ -164,6 +170,10 @@ class DefinitionWriter:
         )
         if field == DefinitionWriter.TEXT_FONT_FIELD:
             value = self.__copier.resolve(int(str(value)), tag)
+        elif parts:
+            value = StructureMerger.merge(
+                JavaValueFormatter.get_field(tag, field), value, parts
+            )
 
         setattr(tag, field, value)
         tag.setModified(True)

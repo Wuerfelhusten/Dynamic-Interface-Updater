@@ -309,3 +309,30 @@ class TestReskinUpdater:
         # then
         assert result.files[0].status == FileUpdateStatus.NotInUpdate
         assert result.outputs == {}
+
+    def test_update_merges_different_parts_of_a_matrix(self) -> None:
+        """
+        Tests that the update's horizontal move and the reskin's vertical move of the
+        icon both reach the result.
+        """
+
+        # given
+        bundle: UpdateBundle = TestReskinUpdater.create_bundle(
+            [("1.0", TestReskinUpdater.build_menu())],
+            TestReskinUpdater.build_menu(offset=100, icon=(1, 200, 0)),
+        )
+        reskin: bytes = TestReskinUpdater.build_menu(icon=(1, 0, 60))
+
+        # when
+        result, output = TestReskinUpdater.update(bundle, reskin)
+
+        # then
+        assert [(d.outcome, d.parts) for d in result.decisions] == [
+            (MergeOutcome.Applied, ["translateX"])
+        ]
+        assert result.unverified == []
+        assert output is not None
+        matrix: jpype.JObject = TestReskinUpdater.get_slot(
+            SwfDocument.from_bytes(output), "icon"
+        ).matrix
+        assert (int(matrix.translateX), int(matrix.translateY)) == (200, 60)

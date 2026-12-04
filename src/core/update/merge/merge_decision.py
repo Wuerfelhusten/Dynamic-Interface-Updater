@@ -49,3 +49,9 @@ class MergeDecision(BaseModel, frozen=True):
 
     conflict_id: Optional[str] = None
     """Id of the conflict, if update and reskin changed the field differently."""
+
+    parts: list[str] = []
+    """
+    Parts of a structured value (like a matrix) taken from the update, when update and
+    reskin changed different parts of it; empty if the whole value is taken.
+    """

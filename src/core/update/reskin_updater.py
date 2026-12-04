@@ -2,6 +2,7 @@
 Copyright (c) Modding Forge
 """
 
+import difflib
 import hashlib
 import logging
 from typing import Optional
@@ -14,6 +15,7 @@ from core.update.element.change_kind import ChangeKind
 from core.update.element.diff_context import DiffContext
 from core.update.element.element_differ import ElementDiffer
 from core.update.element.element_key import ElementKey
+from core.update.element.element_labeler import ElementLabeler
 from core.update.element.element_kind import ElementKind
 from core.update.element.swf_diff import SwfDiff
 from core.update.merge.merge_decision import MergeDecision
@@ -31,6 +33,8 @@ from .model.update_bundle import UpdateBundle
 from .model.update_file import UpdateFile
 from .model.update_file_source import UpdateFileSource
 from .model.update_result import UpdateResult
+from .script_extractor import ScriptExtractor
+from .update_creator import UpdateCreator
 
 
 class ReskinUpdater:
@@ -216,6 +220,15 @@ class ReskinUpdater:
             },
         ).merge(update_diff, reskin_diff)
 
+        # The reskin's scripts are read before the update is written into it.
+        reskin_script_diffs: dict[str, str] = ReskinUpdater.__diff_reskin_scripts(
+            base, reskin, detection.mapping, decisions
+        )
+        labeler = ElementLabeler(base)
+        unmatched_base: list[str] = [
+            labeler.get_label(base_id) for base_id in detection.mapping.unmatched_source
+        ]
+
         writer = SwfWriter(update, reskin, update_mapping, detection.mapping, existing)
         failures: list[WriteFailure] = writer.write(decisions, update_diff, reskin_diff)
         output: bytes = reskin.to_bytes()
@@ -234,9 +247,50 @@ class ReskinUpdater:
             reskin_changes=sum(
                 1 for change in reskin_diff.changes if change.key not in updated_keys
             ),
+            unmatched_base=unmatched_base,
+            reskin_script_diffs=reskin_script_diffs,
         )
 
         return result, output
+
+    @staticmethod
+    def __diff_reskin_scripts(
+        base: SwfDocument,
+        reskin: SwfDocument,
+        mapping: CharacterMapping,
+        decisions: list[MergeDecision],
+    ) -> dict[str, str]:
+        """
+        Diffs the scripts the reskin changed where the update changed them as well.
+
+        Args:
+            base (SwfDocument): Old version the reskin is based on.
+            reskin (SwfDocument): The reskin, not yet written.
+            mapping (CharacterMapping): Old version mapped to the reskin.
+            decisions (list[MergeDecision]): The decisions.
+
+        Returns:
+            dict[str, str]: Labels of the scripts mapped to unified diffs.
+        """
+
+        extractor = ScriptExtractor(base, reskin, mapping)
+        diffs: dict[str, str] = {}
+        for decision in decisions:
+            if (
+                decision.key.kind in UpdateCreator.SCRIPT_KINDS
+                and decision.outcome.is_conflict
+            ):
+                old_source, reskin_source = extractor.extract(decision.key)
+                diffs[decision.label] = "".join(
+                    difflib.unified_diff(
+                        (old_source or "").splitlines(keepends=True),
+                        (reskin_source or "").splitlines(keepends=True),
+                        fromfile=f"{decision.label} (old version)",
+                        tofile=f"{decision.label} (reskin)",
+                    )
+                )
+
+        return diffs
 
     def __verify(
         self,

@@ -201,3 +201,49 @@ class TestThreeWayMerger:
         # then
         assert unknown.outcome == MergeOutcome.ConflictUpdate
         assert known.outcome == MergeOutcome.AlreadyPresent
+
+    def test_merge_different_parts_of_structures(self) -> None:
+        """
+        Tests that update and reskin changing different parts of a matrix are merged
+        part by part instead of conflicting.
+        """
+
+        # given
+        update = TestThreeWayMerger.change(
+            ChangeKind.Changed, {"matrix": ("M(x=0,y=0)", "M(x=40,y=0)")}
+        )
+        reskin = TestThreeWayMerger.change(
+            ChangeKind.Changed, {"matrix": ("M(x=0,y=0)", "M(x=0,y=60)")}
+        )
+        present = TestThreeWayMerger.change(
+            ChangeKind.Changed, {"matrix": ("M(x=0,y=0)", "M(x=40,y=60)")}
+        )
+
+        # when
+        merged: MergeDecision = TestThreeWayMerger.merge([update], [reskin])[0]
+        already: MergeDecision = TestThreeWayMerger.merge([update], [present])[0]
+
+        # then
+        assert (merged.outcome, merged.parts) == (MergeOutcome.Applied, ["x"])
+        assert already.outcome == MergeOutcome.AlreadyPresent
+
+    def test_merge_same_part_of_structures_is_conflict(self) -> None:
+        """
+        Tests that update and reskin changing the same part of a matrix differently
+        conflict.
+        """
+
+        # given
+        update = TestThreeWayMerger.change(
+            ChangeKind.Changed, {"matrix": ("M(x=0,y=0)", "M(x=40,y=0)")}
+        )
+        reskin = TestThreeWayMerger.change(
+            ChangeKind.Changed, {"matrix": ("M(x=0,y=0)", "M(x=20,y=60)")}
+        )
+
+        # when
+        decision: MergeDecision = TestThreeWayMerger.merge([update], [reskin])[0]
+
+        # then
+        assert decision.outcome == MergeOutcome.ConflictUpdate
+        assert decision.parts == []

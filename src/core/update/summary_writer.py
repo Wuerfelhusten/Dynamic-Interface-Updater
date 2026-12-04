@@ -9,6 +9,7 @@ from core.update.element.element_change import ElementChange
 from core.update.element.element_kind import ElementKind
 from core.update.element.field_change import FieldChange
 
+from .change_formatter import ChangeFormatter
 from .model.update_file import UpdateFile
 from .model.update_file_source import UpdateFileSource
 from .model.update_package import UpdatePackage
@@ -19,9 +20,6 @@ class SummaryWriter:
     Writes the summary of an update package (`SUMMARY.md`), readable without the tool:
     what changed from every old version of every file to the new version.
     """
-
-    MAX_VALUE_LENGTH: int = 80
-    """Length after which values are shortened."""
 
     SECTIONS: list[tuple[str, list[ElementKind]]] = [
         ("Characters", [ElementKind.Character]),
@@ -124,7 +122,7 @@ class SummaryWriter:
                 continue
 
             lines += [f"#### {title} ({len(changes)})", ""]
-            for change, last_frame in SummaryWriter.__group_frames(changes):
+            for change, last_frame in ChangeFormatter.group_frames(changes):
                 lines.append(
                     SummaryWriter.__render_change(
                         change, last_frame, script_paths.get(change.label)
@@ -149,13 +147,7 @@ class SummaryWriter:
             str: The change as list item.
         """
 
-        label: str = change.label
-        if last_frame is not None and change.key.frame is not None:
-            label = label.replace(
-                f" frame {change.key.frame} ",
-                f" frames {change.key.frame}–{last_frame} ",
-                1,
-            )
+        label: str = ChangeFormatter.get_label(change, last_frame)
 
         line: str = f"- {change.kind.capitalize()}: `{label}`"
         if script_path is not None:
@@ -168,139 +160,18 @@ class SummaryWriter:
 
             return line
 
-        details: list[str] = [
-            SummaryWriter.__render_field(name, field.before, field.after)
-            for name, field in change.fields.items()
-        ]
+        details: str = ChangeFormatter.format_fields(change.fields, SummaryWriter.quote)
 
-        return f"{line}; {'; '.join(details)}"
+        return f"{line}; {details}"
 
     @staticmethod
-    def __render_field(name: str, before: Optional[str], after: Optional[str]) -> str:
-        """
-        Writes the change of a field; for structured values like matrices only their
-        parts that differ.
-
-        Args:
-            name (str): Name of the field.
-            before (Optional[str]): Value in the old version, None if missing.
-            after (Optional[str]): Value in the new version, None if missing.
-
-        Returns:
-            str: The change, for example `matrix: scaleX 1.0 → 1.08`.
-        """
-
-        before_parts: Optional[dict[str, str]] = SummaryWriter.__split_structure(before)
-        after_parts: Optional[dict[str, str]] = SummaryWriter.__split_structure(after)
-        if before_parts is None or after_parts is None:
-            return (
-                f"{name}: {SummaryWriter.__shorten(before)} → "
-                f"{SummaryWriter.__shorten(after)}"
-            )
-
-        parts: list[str] = [
-            f"{part} {SummaryWriter.__shorten(before_parts.get(part))} → "
-            f"{SummaryWriter.__shorten(after_parts.get(part))}"
-            for part in sorted(set(before_parts) | set(after_parts))
-            if before_parts.get(part) != after_parts.get(part)
-        ]
-
-        return f"{name}: {', '.join(parts)}"
-
-    @staticmethod
-    def __split_structure(value: Optional[str]) -> Optional[dict[str, str]]:
-        """
-        Splits a formatted object like `MATRIX(scaleX=1.0,translateX=20)` into its
-        fields.
-
-        Args:
-            value (Optional[str]): A formatted value, None if missing.
-
-        Returns:
-            Optional[dict[str, str]]:
-                Names of the fields mapped to their values; None if the value is no
-                formatted object.
-        """
-
-        if value is None or not value.endswith(")") or "(" not in value:
-            return None
-
-        body: str = value[value.index("(") + 1 : -1]
-        parts: dict[str, str] = {}
-        nesting: int = 0
-        start: int = 0
-        for index, character in enumerate(body + ","):
-            if character in "([":
-                nesting += 1
-            elif character in ")]":
-                nesting -= 1
-            elif character == "," and nesting == 0:
-                name, separator, part = body[start:index].partition("=")
-                if not separator:
-                    return None
-
-                parts[name] = part
-                start = index + 1
-
-        return parts
-
-    @staticmethod
-    def __group_frames(
-        changes: list[ElementChange],
-    ) -> list[tuple[ElementChange, Optional[int]]]:
-        """
-        Groups equal slot changes of consecutive frames, which a placement that lasts
-        several frames produces.
-
-        Args:
-            changes (list[ElementChange]): Changes in the order of their keys.
-
-        Returns:
-            list[tuple[ElementChange, Optional[int]]]:
-                First change of every group with the last frame of the group, or None
-                for single changes.
-        """
-
-        groups: list[tuple[ElementChange, Optional[int]]] = []
-        open_groups: dict[tuple[str, ...], int] = {}
-        for change in changes:
-            if change.key.kind != ElementKind.Slot or change.key.frame is None:
-                groups.append((change, None))
-                continue
-
-            # Slot changes of other depths lie between the frames of a run.
-            group_key: tuple[str, ...] = (
-                str(change.key.character_id),
-                str(change.key.depth),
-                change.kind,
-                *(f"{name}={field}" for name, field in sorted(change.fields.items())),
-            )
-            index: Optional[int] = open_groups.get(group_key)
-            if index is not None:
-                first, last_frame = groups[index]
-                if change.key.frame == (last_frame or first.key.frame or 0) + 1:
-                    groups[index] = (first, change.key.frame)
-                    continue
-
-            open_groups[group_key] = len(groups)
-            groups.append((change, None))
-
-        return groups
-
-    @staticmethod
-    def __shorten(value: Optional[str]) -> str:
+    def quote(value: str) -> str:
         """
         Args:
-            value (Optional[str]): A value, None if missing.
+            value (str): A value.
 
         Returns:
-            str: The value in backticks, shortened if long; `–` if missing.
+            str: The value as Markdown code.
         """
-
-        if value is None:
-            return "–"
-
-        if len(value) > SummaryWriter.MAX_VALUE_LENGTH:
-            value = value[: SummaryWriter.MAX_VALUE_LENGTH - 1] + "…"
 
         return f"`{value}`"

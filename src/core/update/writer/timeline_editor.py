@@ -42,7 +42,9 @@ class TimelineEditor:
     def frame_count(self) -> int:
         """Number of frames, counted by the tags that end frames."""
 
-        return sum(1 for tag in self.tags if str(tag.getTagName()) == TimelineEditor.SHOW_FRAME)
+        return sum(
+            1 for tag in self.tags if str(tag.getTagName()) == TimelineEditor.SHOW_FRAME
+        )
 
     def get_frame_tags(self, frame: int) -> list[jpype.JObject]:
         """

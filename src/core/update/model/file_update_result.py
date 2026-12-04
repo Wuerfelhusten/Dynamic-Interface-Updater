@@ -41,5 +41,17 @@ class FileUpdateResult(BaseModel, frozen=True):
     reskin_changes: int = 0
     """Number of the reskin's own changes the update did not touch."""
 
+    unmatched_base: list[str] = []
+    """
+    Labels of characters of the old version the reskin has no counterpart for, for
+    example because the reskinner removed or rebuilt them.
+    """
+
+    reskin_script_diffs: dict[str, str] = {}
+    """
+    Labels of scripts that update and reskin both changed mapped to the unified diff of
+    the reskin's changes (old version → reskin).
+    """
+
     error: Optional[str] = None
     """Error that stopped the update of the file."""

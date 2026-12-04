@@ -2,8 +2,9 @@
 Copyright (c) Modding Forge
 """
 
-from typing import Optional
+from typing import Optional, cast
 
+from core.update.change_formatter import ChangeFormatter
 from core.update.element.change_kind import ChangeKind
 from core.update.element.diff_context import DiffContext
 from core.update.element.element_change import ElementChange
@@ -143,6 +144,20 @@ class ThreeWayMerger:
         if self.__equal_values(update.fields[name].after, reskin.fields[name].after):
             return self.__decide_field(update, name, reskin, MergeOutcome.AlreadyPresent)
 
+        parts: Optional[list[str]] = ThreeWayMerger.__merge_parts(
+            update.fields[name].before,
+            update.fields[name].after,
+            reskin.fields[name].after,
+        )
+        if parts is not None:
+            return self.__decide_field(
+                update,
+                name,
+                reskin,
+                MergeOutcome.Applied if parts else MergeOutcome.AlreadyPresent,
+                parts,
+            )
+
         return self.__decide_field(
             update, name, reskin, self.__resolve_conflict(update, name)
         )
@@ -153,6 +168,7 @@ class ThreeWayMerger:
         name: str,
         reskin: Optional[ElementChange],
         outcome: MergeOutcome,
+        parts: Optional[list[str]] = None,
     ) -> MergeDecision:
         """
         Creates the decision about a field.
@@ -162,6 +178,8 @@ class ThreeWayMerger:
             name (str): Name of the field.
             reskin (Optional[ElementChange]): The reskin's change, if any.
             outcome (MergeOutcome): Outcome of the decision.
+            parts (Optional[list[str]], optional):
+                Parts of a structured value taken from the update. Defaults to None.
 
         Returns:
             MergeDecision: The decision.
@@ -184,6 +202,7 @@ class ThreeWayMerger:
             conflict_id=(
                 self.__get_conflict_id(update.key, name) if outcome.is_conflict else None
             ),
+            parts=parts or [],
         )
 
     def __decide_whole(
@@ -248,6 +267,50 @@ class ThreeWayMerger:
             if choice == ConflictChoice.Update
             else MergeOutcome.ConflictReskin
         )
+
+    @staticmethod
+    def __merge_parts(
+        base: Optional[str], update: Optional[str], reskin: Optional[str]
+    ) -> Optional[list[str]]:
+        """
+        Merges a structured value (like a matrix) part by part.
+
+        Args:
+            base (Optional[str]): Value of the old version.
+            update (Optional[str]): Value of the new version.
+            reskin (Optional[str]): Value of the reskin.
+
+        Returns:
+            Optional[list[str]]:
+                Parts to take from the update, empty if the reskin has them already;
+                None if the values are no structures of one type or both changed a
+                part differently.
+        """
+
+        values: list[Optional[str]] = [base, update, reskin]
+        structures: list[Optional[dict[str, str]]] = [
+            ChangeFormatter.split_structure(value) for value in values
+        ]
+        types: set[str] = {value.partition("(")[0] for value in values if value}
+        if any(structure is None for structure in structures) or len(types) != 1:
+            return None
+
+        base_parts, update_parts, reskin_parts = (
+            cast(dict[str, str], structure) for structure in structures
+        )
+        parts: list[str] = []
+        for name in sorted(set(base_parts) | set(update_parts) | set(reskin_parts)):
+            update_value: Optional[str] = update_parts.get(name)
+            reskin_value: Optional[str] = reskin_parts.get(name)
+            if update_value == base_parts.get(name) or update_value == reskin_value:
+                continue
+
+            if reskin_value != base_parts.get(name):
+                return None
+
+            parts.append(name)
+
+        return parts
 
     def __equal_fields(self, update: ElementChange, reskin: ElementChange) -> bool:
         """

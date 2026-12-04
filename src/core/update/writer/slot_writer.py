@@ -17,6 +17,7 @@ from core.update.merge.merge_decision import MergeDecision
 
 from .character_copier import CharacterCopier
 from .slot_state import SlotState
+from .structure_merger import StructureMerger
 from .timeline_editor import TimelineEditor
 from .write_failure import WriteFailure
 
@@ -170,9 +171,12 @@ class SlotWriter:
                 )
                 continue
 
-            frames[frame] = state.with_value(
-                decision.field, update_state.get_value(decision.field)
-            )
+            value: object = update_state.get_value(decision.field)
+            if decision.parts:
+                value = StructureMerger.merge(
+                    state.get_value(decision.field), value, decision.parts
+                )
+            frames[frame] = state.with_value(decision.field, value)
 
         # Instances move before slots are added or removed, so that an instance may
         # leave a depth that a new instance takes.
