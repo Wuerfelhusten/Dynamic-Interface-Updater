@@ -82,6 +82,15 @@ class SwfWriter:
         )
 
     @property
+    def copied(self) -> dict[int, int]:
+        """
+        Characters only in the new version mapped to their copies in the reskin, those
+        the reskin already had included.
+        """
+
+        return self.__copier.copied
+
+    @property
     def copied_references(self) -> dict[str, str]:
         """
         References to characters that only exist in the new version mapped to the

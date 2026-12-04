@@ -176,14 +176,96 @@ class TestReskinUpdater:
         assert output is not None
         written: SwfDocument = SwfDocument.from_bytes(output)
         reskin_document: SwfDocument = SwfDocument.from_bytes(reskin)
-        assert int(TestReskinUpdater.get_slot(written, "icon").matrix.translateX) == 200
-        assert written.get_content(1) == reskin_document.get_content(1)
+        icon: jpype.JObject = TestReskinUpdater.get_slot(written, "icon")
+        assert int(icon.matrix.translateX) == 200
+        assert written.get_content(int(icon.characterId)) == (
+            reskin_document.get_content(1)
+        )
         extra: jpype.JObject = TestReskinUpdater.get_slot(written, "extra")
         assert written.get_type(int(extra.characterId)) == "DefineShape"
 
-    def test_update_twice_changes_nothing(self) -> None:
+    def test_update_gives_reskin_the_ids_of_new_version(self) -> None:
         """
-        Tests that updating an updated reskin again finds every change present.
+        Tests that the updated reskin has the character ids of the new version, its
+        own characters included, while the reskin's own character keeps its id.
+        """
+
+        # given
+        bundle: UpdateBundle = TestReskinUpdater.create_bundle(
+            [("1.0", TestReskinUpdater.build_menu())],
+            TestReskinUpdater.build_menu(offset=100, extra_depth=3),
+        )
+        reskin_document: SwfDocument = SwfDocument.from_bytes(
+            TestReskinUpdater.build_menu(color="#0000ff")
+        )
+        own_shape: jpype.JObject = (
+            SwfTestBuilder().add_shape(50, "#ffff00").build().get_tag(50).cloneTag()
+        )
+        own_shape.setSwf(reskin_document.swf, True)
+        reskin_document.swf.addTag(0, own_shape)
+
+        # when
+        _, output = TestReskinUpdater.update(bundle, reskin_document.to_bytes())
+
+        # then
+        assert output is not None
+        written: SwfDocument = SwfDocument.from_bytes(output)
+        assert written.character_ids == [50, 101, 102, 110, 130]
+        assert written.exports == {"Menu": 110}
+
+    def test_update_of_updated_reskin_follows_renumbered_versions(self) -> None:
+        """
+        Tests that a reskin updated over a version that changed all ids is updated
+        again by the next version as if it was based on that version.
+        """
+
+        # given
+        first: UpdateBundle = TestReskinUpdater.create_bundle(
+            [("1.0", TestReskinUpdater.build_menu())],
+            TestReskinUpdater.build_menu(offset=100),
+        )
+        second: UpdateBundle = UpdateCreator("test").create(
+            "Test Mod",
+            [
+                ModVersion(
+                    version="2.0",
+                    files={TestReskinUpdater.PATH: TestReskinUpdater.build_menu(100)},
+                )
+            ],
+            ModVersion(
+                version="3.0",
+                files={
+                    TestReskinUpdater.PATH: TestReskinUpdater.build_menu(
+                        offset=200, text="Goodbye"
+                    )
+                },
+            ),
+        )
+        _, first_output = TestReskinUpdater.update(
+            first, TestReskinUpdater.build_menu(color="#0000ff")
+        )
+        assert first_output is not None
+
+        # when
+        result, output = TestReskinUpdater.update(second, first_output)
+
+        # then
+        assert result.status == FileUpdateStatus.Updated
+        assert result.base_version == "2.0"
+        assert result.base_score is not None and result.base_score > 0.5
+        assert result.unmatched_base == []
+        assert result.reskin_changes == 1
+        assert output is not None
+        written: SwfDocument = SwfDocument.from_bytes(output)
+        assert written.character_ids == [201, 202, 210]
+        assert written.get_content(201) == SwfDocument.from_bytes(
+            first_output
+        ).get_content(101)
+
+    def test_update_twice_finds_reskin_updated(self) -> None:
+        """
+        Tests that updating an updated reskin again recognizes it as based on the new
+        version and leaves it unchanged.
         """
 
         # given
@@ -200,10 +282,9 @@ class TestReskinUpdater:
         result, output = TestReskinUpdater.update(bundle, first_output)
 
         # then
-        assert {decision.outcome for decision in result.decisions} == {
-            MergeOutcome.AlreadyPresent
-        }
-        assert output == first_output
+        assert result.status == FileUpdateStatus.AlreadyUpdated
+        assert result.base_version == "2.0"
+        assert output is None
 
     def test_update_replaces_unchanged_file(self) -> None:
         """

@@ -164,21 +164,30 @@ class ReskinUpdater:
                 )
 
         reskin: SwfDocument = SwfDocument.from_bytes(data)
+        update: SwfDocument = SwfDocument.from_bytes(target_data)
+        target_version: str = self.__bundle.package.target_version
         sources: dict[str, UpdateFileSource] = {
             source.version: source for source in update_file.sources
         }
+        # A reskin updated before has the ids of the new version and is recognized as
+        # based on it; listed first, so that equal scores prefer the old versions.
         detection: BaseDetector.Detection = BaseDetector.detect(
             reskin,
             [
-                (
-                    source.version,
-                    SwfDocument.from_bytes(self.__bundle.contents[source.package_path]),
-                )
-                for source in update_file.sources
+                (target_version, update),
+                *(
+                    (
+                        source.version,
+                        SwfDocument.from_bytes(
+                            self.__bundle.contents[source.package_path]
+                        ),
+                    )
+                    for source in update_file.sources
+                ),
             ],
         )
-        source: UpdateFileSource = sources[detection.version]
-        if source.identical or source.mapping is None:
+        source: Optional[UpdateFileSource] = sources.get(detection.version)
+        if source is None or source.identical or source.mapping is None:
             return (
                 FileUpdateResult(
                     path=path,
@@ -195,7 +204,7 @@ class ReskinUpdater:
             source.mapping,
             SwfDiff(changes=source.changes),
             reskin,
-            SwfDocument.from_bytes(target_data),
+            update,
         )
 
     def __handle_file(
@@ -282,7 +291,20 @@ class ReskinUpdater:
 
         writer = SwfWriter(update, reskin, update_mapping, detection.mapping, existing)
         failures: list[WriteFailure] = writer.write(decisions, update_diff, reskin_diff)
-        output: bytes = reskin.to_bytes()
+        written: SwfDocument = SwfDocument.from_bytes(reskin.to_bytes())
+        unverified: list[MergeDecision] = self.__verify(
+            path, base, written, update_diff, decisions, failures, writer
+        )
+        try:
+            written.renumber_characters(
+                ReskinUpdater.__get_update_ids(
+                    written, update, update_mapping, detection.mapping, writer.copied
+                )
+            )
+        # Checked before anything changes; the file stays usable with its own ids.
+        except ValueError as error:
+            self.log.warning(f"Kept the character ids of '{path}': {error}")
+        output: bytes = written.to_bytes()
 
         updated_keys: set[ElementKey] = {change.key for change in update_diff.changes}
         result = FileUpdateResult(
@@ -292,9 +314,7 @@ class ReskinUpdater:
             base_score=detection.score,
             decisions=decisions,
             failures=failures,
-            unverified=self.__verify(
-                path, base, output, update_diff, decisions, failures, writer
-            ),
+            unverified=unverified,
             reskin_changes=sum(
                 1 for change in reskin_diff.changes if change.key not in updated_keys
             ),
@@ -303,6 +323,59 @@ class ReskinUpdater:
         )
 
         return result, output
+
+    @staticmethod
+    def __get_update_ids(
+        written: SwfDocument,
+        update: SwfDocument,
+        update_mapping: CharacterMapping,
+        reskin_mapping: CharacterMapping,
+        copied: dict[int, int],
+    ) -> dict[int, int]:
+        """
+        Gives the characters of the written reskin the ids of their counterparts in the
+        new version. The reskin then is of the same lineage as the new version, which
+        the next update compares it with by ids. Characters only in the reskin keep
+        their ids unless the new version uses them; those get ids after all others.
+
+        Args:
+            written (SwfDocument): The written reskin.
+            update (SwfDocument): New version of the file.
+            update_mapping (CharacterMapping): Old version mapped to the new version.
+            reskin_mapping (CharacterMapping): Old version mapped to the reskin.
+            copied (dict[int, int]):
+                Characters only in the new version mapped to their copies in the reskin.
+
+        Returns:
+            dict[int, int]: Ids of the written reskin mapped to their new ids.
+        """
+
+        counterparts: dict[int, int] = {}
+        for base_id, update_id in update_mapping.pairs.items():
+            reskin_id: Optional[int] = reskin_mapping.get_target(base_id)
+            if reskin_id is not None:
+                counterparts[reskin_id] = update_id
+        for update_id, reskin_id in copied.items():
+            counterparts.setdefault(reskin_id, update_id)
+
+        existing: set[int] = set(written.character_ids)
+        ids: dict[int, int] = {}
+        taken: set[int] = set()
+        for reskin_id, update_id in sorted(counterparts.items()):
+            if reskin_id in existing and update_id not in taken:
+                ids[reskin_id] = update_id
+                taken.add(update_id)
+
+        reserved: set[int] = taken | set(update.character_ids)
+        next_id: int = max(reserved | existing, default=0) + 1
+        for reskin_id in sorted(existing - set(ids)):
+            if reskin_id in reserved:
+                ids[reskin_id] = next_id
+                next_id += 1
+            else:
+                ids[reskin_id] = reskin_id
+
+        return ids
 
     @staticmethod
     def __diff_reskin_scripts(
@@ -347,7 +420,7 @@ class ReskinUpdater:
         self,
         path: str,
         base: SwfDocument,
-        output: bytes,
+        written: SwfDocument,
         update_diff: SwfDiff,
         decisions: list[MergeDecision],
         failures: list[WriteFailure],
@@ -360,7 +433,7 @@ class ReskinUpdater:
         Args:
             path (str): Path of the file.
             base (SwfDocument): Old version the reskin is based on.
-            output (bytes): The written file.
+            written (SwfDocument): The written file, still with the reskin's ids.
             update_diff (SwfDiff): Changes from the old to the new version.
             decisions (list[MergeDecision]): The decisions that were written.
             failures (list[WriteFailure]): Decisions that could not be written.
@@ -370,7 +443,6 @@ class ReskinUpdater:
             list[MergeDecision]: Written decisions whose result is missing.
         """
 
-        written: SwfDocument = SwfDocument.from_bytes(output)
         mapping: CharacterMapping = CharacterMatcher(
             base, written, MatchMode.SameLineage
         ).match()

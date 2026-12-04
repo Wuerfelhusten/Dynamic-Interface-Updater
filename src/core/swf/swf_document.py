@@ -3,6 +3,7 @@ Copyright (c) Modding Forge
 """
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Self
 
@@ -32,6 +33,9 @@ class SwfDocument:
     SPRITE_TYPE: str = "DefineSprite"
     """Type name of sprites, the characters with an own timeline."""
 
+    MAX_CHARACTER_ID: int = 65535
+    """Largest character id an SWF file can hold."""
+
     log: logging.Logger = logging.getLogger("SwfDocument")
 
     __swf: jpype.JObject
@@ -50,13 +54,6 @@ class SwfDocument:
         """
 
         self.__swf = swf
-        self.__characters = {}
-        self.__exports = {}
-        self.__imports = {}
-        self.__references = {}
-        self.__class_scripts = {}
-        self.__attachments = {}
-        self.__imported_from = {}
 
         self.__index_tags()
 
@@ -173,6 +170,80 @@ class SwfDocument:
             "stage": JavaValueFormatter.format(self.__swf.displayRect),
             "background": background,
         }
+
+    def renumber_characters(self, ids: Mapping[int, int]) -> None:
+        """
+        Changes the ids of characters together with every reference to them. Goes over
+        unused ids, so that ids may be swapped.
+
+        Args:
+            ids (Mapping[int, int]): Current ids of characters mapped to their new ids.
+
+        Raises:
+            KeyError: When a character does not exist.
+            ValueError:
+                When two characters would get the same id or not enough ids are free.
+        """
+
+        changed: dict[int, int] = {
+            character_id: new_id
+            for character_id, new_id in ids.items()
+            if character_id != new_id
+        }
+        if not changed:
+            return
+
+        existing: set[int] = set(self.character_ids)
+        missing: set[int] = set(changed) - existing
+        if missing:
+            raise KeyError(f"Characters {sorted(missing)} do not exist.")
+
+        final_ids: list[int] = [
+            *changed.values(),
+            *(character_id for character_id in existing if character_id not in changed),
+        ]
+        if len(set(final_ids)) != len(final_ids):
+            raise ValueError("Several characters would get the same id.")
+
+        used: set[int] = existing | set(changed.values())
+        free_ids: list[int] = [
+            free_id
+            for free_id in range(1, SwfDocument.MAX_CHARACTER_ID + 1)
+            if free_id not in used
+        ][: len(changed)]
+        if len(free_ids) < len(changed):
+            raise ValueError("Not enough free character ids to renumber the characters.")
+
+        for character_id, free_id in zip(changed, free_ids):
+            self.__replace_character(character_id, free_id)
+        for new_id, free_id in zip(changed.values(), free_ids):
+            self.__replace_character(free_id, new_id)
+
+        self.__swf.assignExportNamesToSymbols()
+        self.__swf.assignClassesToSymbols()
+        self.__swf.updateCharacters()
+        self.__swf.computeDependentCharacters()
+        self.__index_tags()
+
+    def __replace_character(self, character_id: int, new_id: int) -> None:
+        """
+        Changes the id of a character in all tags, its imports included.
+
+        Args:
+            character_id (int): Current id of the character.
+            new_id (int): New id of the character, not used by another character.
+        """
+
+        # FFDec changes definitions and references, but not the ids of imports.
+        self.__swf.replaceCharacter(character_id, new_id)
+        for tag in self.__swf.getTags():
+            if not str(tag.getTagName()).startswith("ImportAssets"):
+                continue
+
+            for index in range(int(tag.tags.size())):
+                if int(tag.tags.get(index)) == character_id:
+                    tag.tags.set(index, jpype.JInt(new_id))
+                    tag.setModified(True)
 
     def get_type(self, character_id: int) -> str:
         """
@@ -413,6 +484,14 @@ class SwfDocument:
         """
         Indexes the defined characters, the exports and the imports of the file.
         """
+
+        self.__characters = {}
+        self.__exports = {}
+        self.__imports = {}
+        self.__references = {}
+        self.__class_scripts = {}
+        self.__attachments = {}
+        self.__imported_from = {}
 
         character_tag_class: jpype.JClass = jpype.JClass(
             "com.jpexs.decompiler.flash.tags.base.CharacterTag"

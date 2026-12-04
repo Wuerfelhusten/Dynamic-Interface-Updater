@@ -115,3 +115,49 @@ class TestSwfDocument:
 
         # when / then
         assert first.get_content(1) == second.get_content(7)
+
+    def test_renumber_characters_swaps_ids_and_references(self) -> None:
+        """
+        Tests that renumbering swaps ids and changes the references, exports and
+        placements with them, also after saving.
+        """
+
+        # given
+        document: SwfDocument = TestSwfDocument.build_document()
+
+        # when
+        document.renumber_characters({1: 2, 2: 1, 3: 40})
+
+        # then
+        saved: SwfDocument = SwfDocument.from_bytes(document.to_bytes())
+        for renumbered in (document, saved):
+            assert renumbered.character_ids == [1, 2, 40]
+            assert renumbered.exports == {"Menu": 40}
+            assert renumbered.get_type(2) == "DefineShape"
+            assert renumbered.get_references(40) == [1, 2]
+            assert renumbered.get_placements(1)[0].character_id == 2
+            assert renumbered.get_placements(SwfDocument.ROOT_ID)[0].character_id == 40
+
+    @pytest.mark.parametrize(
+        "ids, error",
+        [({99: 5}, KeyError), ({1: 3}, ValueError)],
+    )
+    def test_renumber_characters_rejects_invalid_ids(
+        self, ids: dict[int, int], error: type[Exception]
+    ) -> None:
+        """
+        Tests that renumbering a missing character or onto a used id fails without
+        changing the file.
+
+        Args:
+            ids (dict[int, int]): The invalid renumbering.
+            error (type[Exception]): The expected error.
+        """
+
+        # given
+        document: SwfDocument = TestSwfDocument.build_document()
+
+        # when / then
+        with pytest.raises(error):
+            document.renumber_characters(ids)
+        assert document.character_ids == [1, 2, 3]
