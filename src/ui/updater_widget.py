@@ -30,6 +30,7 @@ from core.update.change_formatter import ChangeFormatter
 from core.update.merge.conflict_choice import ConflictChoice
 from core.update.merge.merge_decision import MergeDecision
 from core.update.merge.merge_policy import MergePolicy
+from core.update.model.file_update_status import FileUpdateStatus
 from core.update.model.update_result import UpdateResult
 from core.update.report.update_report import UpdateReport
 from core.update.update_service import UpdateService
@@ -121,6 +122,10 @@ class UpdaterWidget(BaseTab):
         form.addRow(self.tr("Output folder:"), self.__output_entry)
 
         self.__conflict_box = UpdaterWidget.__create_choice_box(self)
+        self.__conflict_box.setItemText(
+            self.__conflict_box.findData(ConflictChoice.Reskin),
+            self.tr("Keep the reskin (not recommended)"),
+        )
         self.__conflict_box.setCurrentIndex(
             self.__conflict_box.findData(self.__config.conflict_choice)
         )
@@ -273,7 +278,16 @@ class UpdaterWidget(BaseTab):
         return self.tr(
             "{0} file(s) updated, {1} conflict(s), {2} problem(s). The updated reskin is "
             "in the output folder; the report lists what to check."
-        ).format(len(result.outputs), report.conflict_count, report.problem_count)
+        ).format(
+            sum(
+                1
+                for file in result.files
+                if file.status != FileUpdateStatus.Excluded
+                and (file.output_path or file.path) in result.outputs
+            ),
+            report.conflict_count,
+            report.problem_count,
+        )
 
     def __show_result(self, result: UpdateResult, report: UpdateReport) -> None:
         """

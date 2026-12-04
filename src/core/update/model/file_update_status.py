@@ -31,5 +31,14 @@ class FileUpdateStatus(StrEnum):
     RemovedInUpdate = "removed_in_update"
     """The new version of the mod no longer has the file."""
 
+    Excluded = "excluded"
+    """The package leaves the file out of the update; the reskin's file is kept."""
+
+    ForcedReplaced = "forced_replaced"
+    """
+    The package demands the new version of the file; it replaces the reskin's file,
+    which has to be restyled again.
+    """
+
     Failed = "failed"
     """The file could not be updated."""

@@ -33,6 +33,12 @@ class ReportTexts:
             "reskin's file overrides"
         ),
         FileUpdateStatus.RemovedInUpdate: "Removed in the new version, kept",
+        FileUpdateStatus.Excluded: (
+            "Excluded from the update by its creator, the reskin's file is kept unchanged"
+        ),
+        FileUpdateStatus.ForcedReplaced: (
+            "Replaced by the new version as the update's creator demands; restyle it"
+        ),
         FileUpdateStatus.Failed: "Failed",
     }
     """Texts of the file results."""

@@ -12,6 +12,7 @@ from core.update.merge.conflict_choice import ConflictChoice
 from core.update.merge.merge_outcome import MergeOutcome
 from core.update.merge.merge_policy import MergePolicy
 from core.update.model.file_update_result import FileUpdateResult
+from core.update.model.file_handling import FileHandling
 from core.update.model.file_update_status import FileUpdateStatus
 from core.update.model.mod_version import ModVersion
 from core.update.model.update_bundle import UpdateBundle
@@ -77,13 +78,19 @@ class TestReskinUpdater:
         )
 
     @staticmethod
-    def create_bundle(old: list[tuple[str, bytes]], new: bytes) -> UpdateBundle:
+    def create_bundle(
+        old: list[tuple[str, bytes]],
+        new: bytes,
+        handling: FileHandling = FileHandling.Merge,
+    ) -> UpdateBundle:
         """
         Creates an update package for the test file.
 
         Args:
             old (list[tuple[str, bytes]]): Old versions with the file's content.
             new (bytes): Content of the new version.
+            handling (FileHandling, optional):
+                Handling of the file. Defaults to FileHandling.Merge.
 
         Returns:
             UpdateBundle: The package.
@@ -96,6 +103,7 @@ class TestReskinUpdater:
                 for version, data in old
             ],
             ModVersion(version="2.0", files={TestReskinUpdater.PATH: new}),
+            {TestReskinUpdater.PATH: handling},
         )
 
     @staticmethod
@@ -336,3 +344,37 @@ class TestReskinUpdater:
             SwfDocument.from_bytes(output), "icon"
         ).matrix
         assert (int(matrix.translateX), int(matrix.translateY)) == (200, 60)
+
+    @pytest.mark.parametrize(
+        "handling, expected_status, expects_new",
+        [
+            (FileHandling.Exclude, FileUpdateStatus.Excluded, False),
+            (FileHandling.Replace, FileUpdateStatus.ForcedReplaced, True),
+        ],
+    )
+    def test_update_follows_file_handling(
+        self,
+        handling: FileHandling,
+        expected_status: FileUpdateStatus,
+        expects_new: bool,
+    ) -> None:
+        """
+        Tests that an excluded file keeps the reskin's version and a replaced file gets
+        the new version, without merging.
+        """
+
+        # given
+        base: bytes = TestReskinUpdater.build_menu()
+        new: bytes = TestReskinUpdater.build_menu(offset=100, text="Goodbye")
+        reskin: bytes = TestReskinUpdater.build_menu(color="#0000ff")
+        bundle: UpdateBundle = TestReskinUpdater.create_bundle(
+            [("1.0", base)], new, handling
+        )
+
+        # when
+        result, output = TestReskinUpdater.update(bundle, reskin)
+
+        # then
+        assert result.status == expected_status
+        assert result.decisions == []
+        assert output == (new if expects_new else reskin)

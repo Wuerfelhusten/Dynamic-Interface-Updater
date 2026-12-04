@@ -2,9 +2,12 @@
 Copyright (c) Modding Forge
 """
 
+from typing import Optional
+
 import pytest
 
 from core.update.element.element_kind import ElementKind
+from core.update.model.file_handling import FileHandling
 from core.update.model.mod_version import ModVersion
 from core.update.model.update_bundle import UpdateBundle
 from core.update.model.update_file import UpdateFile
@@ -43,10 +46,14 @@ class TestUpdateCreator:
         )
 
     @staticmethod
-    def create() -> UpdateBundle:
+    def create(handlings: Optional[dict[str, FileHandling]] = None) -> UpdateBundle:
         """
         Creates a package from two old versions to a new one: `same.swf` is unchanged,
         `menu.swf` changes its class script, `old.swf` is removed and `new.swf` added.
+
+        Args:
+            handlings (Optional[dict[str, FileHandling]], optional):
+                Handlings of files. Defaults to None.
 
         Returns:
             UpdateBundle: The package.
@@ -71,6 +78,7 @@ class TestUpdateCreator:
                 version="2.0",
                 files={"same.swf": same, "menu.swf": new_menu, "new.swf": same},
             ),
+            handlings,
         )
 
     def test_create_lists_all_files(self) -> None:
@@ -136,3 +144,32 @@ class TestUpdateCreator:
         assert {source.package_path for source in same.sources} == {
             same.target_package_path
         }
+
+    def test_create_stores_file_handlings(self) -> None:
+        """
+        Tests that excluded and replaced files are marked in the manifest and the
+        summary, and other files are merged.
+        """
+
+        # when
+        bundle: UpdateBundle = TestUpdateCreator.create(
+            {"same.swf": FileHandling.Exclude, "menu.swf": FileHandling.Replace}
+        )
+
+        # then
+        files: dict[str, UpdateFile] = {file.path: file for file in bundle.package.files}
+        assert files["same.swf"].handling == FileHandling.Exclude
+        assert files["menu.swf"].handling == FileHandling.Replace
+        assert files["new.swf"].handling == FileHandling.Merge
+        summary: str = bundle.contents[UpdatePackage.SUMMARY_NAME].decode("utf-8")
+        assert "Excluded" in summary
+        assert "Replaced" in summary
+
+    def test_create_rejects_handling_of_unknown_file(self) -> None:
+        """
+        Tests that a handling of a file the new version lacks raises a ValueError.
+        """
+
+        # when / then
+        with pytest.raises(ValueError):
+            TestUpdateCreator.create({"old.swf": FileHandling.Exclude})

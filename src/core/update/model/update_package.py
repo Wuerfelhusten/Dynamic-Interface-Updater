@@ -15,7 +15,7 @@ class UpdatePackage(BaseModel, frozen=True):
     versions of a mod to its new version.
     """
 
-    FORMAT_VERSION: ClassVar[int] = 1
+    FORMAT_VERSION: ClassVar[int] = 2
     """Current version of the package format."""
 
     MANIFEST_NAME: ClassVar[str] = "update.json"

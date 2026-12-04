@@ -12,6 +12,7 @@ from cutleast_core_lib.core.utilities.exe_info import get_current_path
 from core.java.java_runtime import JavaRuntime
 from core.update.merge.conflict_choice import ConflictChoice
 from core.update.merge.merge_policy import MergePolicy
+from core.update.model.file_handling import FileHandling
 from core.update.model.update_result import UpdateResult
 from core.update.update_service import UpdateService
 
@@ -87,6 +88,22 @@ class CommandLine:
             help="Package to write: a .zip file or a folder.",
         )
         create.add_argument("--name", help="Name of the mod (default: from --new).")
+        create.add_argument(
+            "--exclude",
+            action="append",
+            default=[],
+            metavar="SWF",
+            help="Data path of an SWF (e.g. interface/map.swf) left out of the update: "
+            "reskins keep their version. Repeat for more files.",
+        )
+        create.add_argument(
+            "--replace",
+            action="append",
+            default=[],
+            metavar="SWF",
+            help="Data path of an SWF whose new version replaces reskins' versions, "
+            "which are restyled again. Repeat for more files.",
+        )
 
         apply: ArgumentParser = commands.add_parser(
             CommandLine.APPLY_COMMAND, help="Updates a reskin with an update package."
@@ -102,7 +119,8 @@ class CommandLine:
             "--conflicts",
             choices=[choice.value for choice in ConflictChoice],
             default=ConflictChoice.Update.value,
-            help="Side that wins conflicts (default: update).",
+            help="Side that wins conflicts (default: update; reskin is not "
+            "recommended).",
         )
         apply.add_argument(
             "--choose",
@@ -158,6 +176,10 @@ class CommandLine:
             CommandLine.parse_input(arguments.new),
             Path(arguments.output),
             arguments.name,
+            {
+                **{path: FileHandling.Exclude for path in arguments.exclude},
+                **{path: FileHandling.Replace for path in arguments.replace},
+            },
         )
         self.log.info(f"Update package written to '{arguments.output}'.")
 

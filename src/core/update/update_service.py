@@ -3,7 +3,7 @@ Copyright (c) Modding Forge
 """
 
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from core.mod.mod_contents import ModContents
@@ -12,6 +12,7 @@ from core.mod.mod_output_writer import ModOutputWriter
 from core.mod.version_detector import VersionDetector
 
 from .merge.merge_policy import MergePolicy
+from .model.file_handling import FileHandling
 from .model.mod_version import ModVersion
 from .model.update_bundle import UpdateBundle
 from .model.update_result import UpdateResult
@@ -51,6 +52,7 @@ class UpdateService:
         new_input: tuple[Path, Optional[str]],
         output: Path,
         mod_name: Optional[str] = None,
+        handlings: Optional[dict[str, FileHandling]] = None,
     ) -> UpdateBundle:
         """
         Creates an update package from mods on disk and saves it.
@@ -64,9 +66,14 @@ class UpdateService:
             mod_name (Optional[str], optional):
                 Name of the mod; read from the new version's name if None. Defaults to
                 None.
+            handlings (Optional[dict[str, FileHandling]], optional):
+                Data paths of files of the new version mapped to how reskins' versions
+                are handled; other files are merged. Defaults to None.
 
         Raises:
-            ValueError: When a version can not be detected, or versions repeat.
+            ValueError:
+                When a version can not be detected, versions repeat, or a handled file
+                is no file of the new version.
 
         Returns:
             UpdateBundle: The package.
@@ -94,6 +101,10 @@ class UpdateService:
                 for version, mod in zip(versions, old_mods)
             ],
             ModVersion(version=versions[-1], files=new_mod.files),
+            {
+                ModLoader.normalize(PurePosixPath(path.replace("\\", "/"))): handling
+                for path, handling in (handlings or {}).items()
+            },
         )
         UpdatePackageFile.save(bundle, output)
 

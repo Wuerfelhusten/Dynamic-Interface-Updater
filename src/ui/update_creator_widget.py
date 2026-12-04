@@ -15,6 +15,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -26,7 +27,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from core.mod.mod_contents import ModContents
+from core.mod.mod_loader import ModLoader
 from core.mod.version_detector import VersionDetector
+from core.update.model.file_handling import FileHandling
 from core.update.model.update_bundle import UpdateBundle
 from core.update.model.update_package import UpdatePackage
 from core.update.update_service import UpdateService
@@ -50,6 +54,9 @@ class UpdateCreatorWidget(BaseTab):
 
     __service: UpdateService
     __thread: Optional[Thread[UpdateBundle]]
+    __files_thread: Optional[Thread[list[str]]]
+    __files_source: Optional[Path]
+    __handling_boxes: dict[str, QComboBox]
 
     __name_entry: QLineEdit
     __old_tree: QTreeWidget
@@ -58,6 +65,7 @@ class UpdateCreatorWidget(BaseTab):
     __remove_button: QPushButton
     __new_entry: BrowseLineEdit
     __new_version_entry: QLineEdit
+    __files_tree: QTreeWidget
     __output_entry: BrowseLineEdit
 
     def __init__(self, service: UpdateService) -> None:
@@ -70,6 +78,9 @@ class UpdateCreatorWidget(BaseTab):
 
         self.__service = service
         self.__thread = None
+        self.__files_thread = None
+        self.__files_source = None
+        self.__handling_boxes = {}
 
         self.__init_ui()
 
@@ -78,6 +89,8 @@ class UpdateCreatorWidget(BaseTab):
         self.__remove_button.clicked.connect(self.__remove_selected)
         self.__old_tree.itemChanged.connect(self.__validate)
         self.__new_entry.textChanged.connect(self.__on_new_changed)
+        self.__new_entry.pathChanged.connect(self.__read_files)
+        self.__new_entry.editingFinished.connect(self.__read_files)
         self.__new_version_entry.textChanged.connect(self.__validate)
         self.__output_entry.textChanged.connect(self.__validate)
 
@@ -125,6 +138,18 @@ class UpdateCreatorWidget(BaseTab):
         self.__new_version_entry.setMaximumWidth(140)
         new_layout.addWidget(self.__new_version_entry)
         form.addRow(self.tr("New version:"), new_layout)
+
+        self.__files_tree = QTreeWidget()
+        self.__files_tree.setHeaderLabels([self.tr("SWF file"), self.tr("Reskins")])
+        self.__files_tree.setRootIsDecorated(False)
+        self.__files_tree.setToolTip(
+            self.tr(
+                "How reskins' versions of the new version's files are handled. Exclude "
+                "files reskins should keep as they are; replace files whose changes can "
+                "not be merged sensibly."
+            )
+        )
+        form.addRow(self.tr("File settings:"), self.__files_tree)
 
         self.__output_entry = BrowseLineEdit()
         self.__output_entry.setFileMode(QFileDialog.FileMode.AnyFile)
@@ -191,6 +216,81 @@ class UpdateCreatorWidget(BaseTab):
 
         self.__validate()
 
+    def __read_files(self) -> None:
+        """
+        Lists the SWF files of the new version, read in the background.
+        """
+
+        path: Path = self.__new_entry.getPath(absolute=True)
+        if (
+            self.__new_entry.isEmpty()
+            or not path.exists()
+            or path == self.__files_source
+        ):
+            return
+
+        self.__files_source = path
+        thread: Thread[list[str]] = Thread(
+            lambda: UpdateCreatorWidget.__get_files(path), "FileListThread", self
+        )
+        self.__files_thread = thread
+        thread.finished.connect(lambda: self.__on_files_read(thread))
+        thread.start()
+
+    @staticmethod
+    def __get_files(path: Path) -> list[str]:
+        """
+        Args:
+            path (Path): A mod: SWF file, mod folder or archive.
+
+        Returns:
+            list[str]: Data paths of the mod's SWF files.
+        """
+
+        loader = ModLoader()
+        try:
+            mod: ModContents = loader.load(path)
+        finally:
+            loader.clean()
+
+        return sorted(mod.files)
+
+    def __on_files_read(self, thread: Thread[list[str]]) -> None:
+        """
+        Lists the read files with a box each to choose their handling; earlier choices
+        of files that are still there are kept.
+
+        Args:
+            thread (Thread[list[str]]): The thread that read the files.
+        """
+
+        if thread is not self.__files_thread:
+            return
+
+        self.__files_thread = None
+        outcome: list[str] | Exception = thread.get_result()
+        previous: dict[str, FileHandling] = {
+            path: box.currentData() for path, box in self.__handling_boxes.items()
+        }
+        self.__files_tree.clear()
+        self.__handling_boxes = {}
+        if isinstance(outcome, Exception):
+            self.log.warning(f"Failed to read the new version's files: {outcome}")
+            return
+
+        for path in outcome:
+            item = QTreeWidgetItem([path, ""])
+            self.__files_tree.addTopLevelItem(item)
+            box = QComboBox()
+            box.addItem(self.tr("Update (merge)"), FileHandling.Merge)
+            box.addItem(self.tr("Exclude: keep the reskin's file"), FileHandling.Exclude)
+            box.addItem(self.tr("Replace with the new version"), FileHandling.Replace)
+            box.setCurrentIndex(box.findData(previous.get(path, FileHandling.Merge)))
+            self.__files_tree.setItemWidget(item, 1, box)
+            self.__handling_boxes[path] = box
+
+        self.__files_tree.resizeColumnToContents(0)
+
     def __get_old_versions(self) -> list[tuple[Path, Optional[str]]]:
         """
         Returns:
@@ -235,11 +335,16 @@ class UpdateCreatorWidget(BaseTab):
         )
         output: Path = self.__output_entry.getPath(absolute=True)
         name: Optional[str] = self.__name_entry.text().strip() or None
+        handlings: dict[str, FileHandling] = {
+            path: box.currentData()
+            for path, box in self.__handling_boxes.items()
+            if box.currentData() != FileHandling.Merge
+        }
 
         self.status_signal.emit(StatusUpdate.Running)
         self.__thread = Thread(
             lambda: self.__service.create_update(
-                old_versions, new_version, output, name
+                old_versions, new_version, output, name, handlings
             ),
             "UpdateCreatorThread",
             self,

@@ -6,6 +6,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from .file_handling import FileHandling
 from .update_file_source import UpdateFileSource
 
 
@@ -25,6 +26,9 @@ class UpdateFile(BaseModel, frozen=True):
 
     sources: list[UpdateFileSource]
     """Old versions of the file; empty if the file is new."""
+
+    handling: FileHandling = FileHandling.Merge
+    """How reskins' versions of the file are handled."""
 
     @property
     def is_new(self) -> bool:

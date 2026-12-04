@@ -10,6 +10,7 @@ from core.update.element.element_kind import ElementKind
 from core.update.element.field_change import FieldChange
 
 from .change_formatter import ChangeFormatter
+from .model.file_handling import FileHandling
 from .model.update_file import UpdateFile
 from .model.update_file_source import UpdateFileSource
 from .model.update_package import UpdatePackage
@@ -75,6 +76,17 @@ class SummaryWriter:
         """
 
         lines: list[str] = [f"## `{update_file.path}`"]
+        match update_file.handling:
+            case FileHandling.Exclude:
+                return lines + ["", "Excluded: reskins keep their version of this file."]
+            case FileHandling.Replace:
+                lines += [
+                    "",
+                    "Replaced: reskins get the new version of this file and restyle it.",
+                ]
+            case FileHandling.Merge:
+                pass
+
         if update_file.is_new:
             return lines + ["", "New file."]
 

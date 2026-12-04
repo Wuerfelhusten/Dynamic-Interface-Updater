@@ -16,6 +16,7 @@ from core.update.element.element_differ import ElementDiffer
 from core.update.element.element_kind import ElementKind
 from core.update.element.swf_diff import SwfDiff
 
+from .model.file_handling import FileHandling
 from .model.mod_version import ModVersion
 from .model.script_diff import ScriptDiff
 from .model.update_bundle import UpdateBundle
@@ -60,7 +61,11 @@ class UpdateCreator:
         self.__tool_version = tool_version
 
     def create(
-        self, mod_name: str, old_versions: list[ModVersion], new_version: ModVersion
+        self,
+        mod_name: str,
+        old_versions: list[ModVersion],
+        new_version: ModVersion,
+        handlings: Optional[dict[str, FileHandling]] = None,
     ) -> UpdateBundle:
         """
         Creates an update package.
@@ -69,10 +74,24 @@ class UpdateCreator:
             mod_name (str): Name of the mod.
             old_versions (list[ModVersion]): Old versions reskins can be updated from.
             new_version (ModVersion): New version of the mod.
+            handlings (Optional[dict[str, FileHandling]], optional):
+                Paths of files of the new version mapped to how reskins' versions are
+                handled; other files are merged. Defaults to None.
+
+        Raises:
+            ValueError: When a handled file is no file of the new version.
 
         Returns:
             UpdateBundle: The package in memory.
         """
+
+        if handlings is None:
+            handlings = {}
+        unknown: list[str] = sorted(set(handlings) - set(new_version.files))
+        if unknown:
+            raise ValueError(
+                f"No files of the new version: {', '.join(f"'{path}'" for path in unknown)}."
+            )
 
         self.log.info(
             f"Creating update for '{mod_name}' from "
@@ -90,7 +109,9 @@ class UpdateCreator:
         )
 
         files: list[UpdateFile] = [
-            self.__create_file(path, moves, old_versions, new_version, contents)
+            self.__create_file(
+                path, moves, old_versions, new_version, contents
+            ).model_copy(update={"handling": handlings.get(path, FileHandling.Merge)})
             for path in sorted((old_paths | new_paths) - set(moves))
         ]
         package = UpdatePackage(

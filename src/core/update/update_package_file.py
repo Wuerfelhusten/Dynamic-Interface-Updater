@@ -59,6 +59,7 @@ class UpdatePackageFile:
 
         Raises:
             FileNotFoundError: When the package has no manifest.
+            ValueError: When the package needs a newer version of DIU.
 
         Returns:
             UpdateBundle: The package.
@@ -83,6 +84,11 @@ class UpdatePackageFile:
                 f"'{path}' contains no {UpdatePackage.MANIFEST_NAME}."
             )
 
-        return UpdateBundle(
-            package=UpdatePackage.model_validate_json(manifest), contents=files
-        )
+        package: UpdatePackage = UpdatePackage.model_validate_json(manifest)
+        if package.format_version > UpdatePackage.FORMAT_VERSION:
+            raise ValueError(
+                f"'{path}' was created with DIU {package.tool_version} and needs a newer "
+                "version of DIU."
+            )
+
+        return UpdateBundle(package=package, contents=files)

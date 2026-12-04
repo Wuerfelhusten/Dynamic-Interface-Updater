@@ -27,6 +27,7 @@ from core.update.writer.write_failure import WriteFailure
 
 from .added_character_matcher import AddedCharacterMatcher
 from .base_detector import BaseDetector
+from .model.file_handling import FileHandling
 from .model.file_update_result import FileUpdateResult
 from .model.file_update_status import FileUpdateStatus
 from .model.update_bundle import UpdateBundle
@@ -103,7 +104,11 @@ class ReskinUpdater:
                 )
                 output = None
 
-            if update_file.path.lower() != path.lower() and not update_file.is_removed:
+            if (
+                update_file.path.lower() != path.lower()
+                and not update_file.is_removed
+                and update_file.handling != FileHandling.Exclude
+            ):
                 result = result.model_copy(update={"output_path": update_file.path})
 
             results.append(result)
@@ -127,6 +132,9 @@ class ReskinUpdater:
             tuple[FileUpdateResult, Optional[bytes]]:
                 The result and the new content, if the file changes.
         """
+
+        if update_file.handling != FileHandling.Merge:
+            return self.__handle_file(path, data, update_file)
 
         if update_file.is_new:
             return FileUpdateResult(path=path, status=FileUpdateStatus.NewInUpdate), None
@@ -188,6 +196,39 @@ class ReskinUpdater:
             SwfDiff(changes=source.changes),
             reskin,
             SwfDocument.from_bytes(target_data),
+        )
+
+    def __handle_file(
+        self, path: str, data: bytes, update_file: UpdateFile
+    ) -> tuple[FileUpdateResult, Optional[bytes]]:
+        """
+        Handles a file the package's creator excluded or demands to be replaced.
+
+        Args:
+            path (str): Path of the file.
+            data (bytes): Content of the reskin's file.
+            update_file (UpdateFile): The file's entry in the package.
+
+        Returns:
+            tuple[FileUpdateResult, Optional[bytes]]:
+                The result and the content to write: the reskin's file when excluded,
+                the new version when replaced.
+        """
+
+        if (
+            update_file.handling == FileHandling.Exclude
+            or update_file.target_package_path is None
+        ):
+            return FileUpdateResult(path=path, status=FileUpdateStatus.Excluded), data
+
+        if hashlib.sha256(data).hexdigest() == update_file.target_sha256:
+            return FileUpdateResult(
+                path=path, status=FileUpdateStatus.AlreadyUpdated
+            ), None
+
+        return (
+            FileUpdateResult(path=path, status=FileUpdateStatus.ForcedReplaced),
+            self.__bundle.contents[update_file.target_package_path],
         )
 
     def __merge(

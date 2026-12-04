@@ -67,3 +67,21 @@ class TestUpdatePackageFile:
         # when / then
         with pytest.raises(FileNotFoundError):
             UpdatePackageFile.load(tmp_path)
+
+    def test_load_rejects_newer_format(self, tmp_path: Path) -> None:
+        """
+        Tests that loading a package of a newer format raises a ValueError.
+        """
+
+        # given
+        package: UpdatePackage = TestUpdatePackageFile.BUNDLE.package.model_copy(
+            update={"format_version": UpdatePackage.FORMAT_VERSION + 1}
+        )
+        UpdatePackageFile.save(
+            TestUpdatePackageFile.BUNDLE.model_copy(update={"package": package}),
+            tmp_path,
+        )
+
+        # when / then
+        with pytest.raises(ValueError):
+            UpdatePackageFile.load(tmp_path)
