@@ -25,6 +25,11 @@ class VersionDetector:
     )
     """Dotted version with an optional pre-release suffix, like `0.9.6-beta`."""
 
+    PRE_RELEASE_PATTERN: re.Pattern[str] = re.compile(
+        r"-([a-z]+)\.?(\d*)", re.IGNORECASE
+    )
+    """Pre-release suffix of a version, like `-rc4`."""
+
     MAX_PART_LENGTH: int = 3
     """Number parts longer than this are ids or timestamps, not version parts."""
 
@@ -56,6 +61,28 @@ class VersionDetector:
             parts.append(part)
 
         return ".".join(parts) or None
+
+    @staticmethod
+    def get_sort_key(version: str) -> tuple[tuple[int, ...], bool, str, int]:
+        """
+        Args:
+            version (str): A version, for example `1.0.0-rc4`.
+
+        Returns:
+            tuple[tuple[int, ...], bool, str, int]:
+                Key that sorts versions by age, pre-releases before their release.
+        """
+
+        numbers: tuple[int, ...] = tuple(
+            int(part) for part in re.findall(r"\d+", version.partition("-")[0])
+        )
+        suffix: Optional[re.Match[str]] = VersionDetector.PRE_RELEASE_PATTERN.search(
+            version
+        )
+        if suffix is None:
+            return numbers, True, "", 0
+
+        return numbers, False, suffix.group(1).lower(), int(suffix.group(2) or 0)
 
     @staticmethod
     def get_mod_name(name: str) -> str:

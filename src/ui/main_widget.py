@@ -3,6 +3,7 @@ Copyright (c) Cutleast
 """
 
 import logging
+from pathlib import Path
 from typing import override
 
 from cutleast_core_lib.core.utilities.logger import Logger
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config.config import Config
+from core.update.script_choice_store import ScriptChoiceStore
 from core.update.update_service import UpdateService
 from core.utilities.status_update import StatusUpdate
 
@@ -40,6 +42,7 @@ class MainWidget(QWidget):
     logger: Logger
     config: Config
     service: UpdateService
+    choice_store: ScriptChoiceStore
 
     __vlayout: QVBoxLayout
 
@@ -59,12 +62,14 @@ class MainWidget(QWidget):
         logger: Logger,
         config: Config,
         tool_version: str,
+        data_path: Path,
     ) -> None:
         """
         Args:
             logger (Logger): Application logger.
             config (Config): General configuration.
             tool_version (str): Version of DIU.
+            data_path (Path): Folder for the data of DIU.
         """
 
         super().__init__()
@@ -72,6 +77,7 @@ class MainWidget(QWidget):
         self.logger = logger
         self.config = config
         self.service = UpdateService(tool_version)
+        self.choice_store = ScriptChoiceStore(data_path / ScriptChoiceStore.FILE_NAME)
         self.__valid_tabs = {}
 
         self.__init_ui()
@@ -105,7 +111,7 @@ class MainWidget(QWidget):
         self.__tab_widget.tabBar().setDocumentMode(True)
         self.__vlayout.addWidget(self.__tab_widget)
 
-        self.__updater_widget = UpdaterWidget(self.config, self.service)
+        self.__updater_widget = UpdaterWidget(self.service, self.choice_store)
         self.__tab_widget.addTab(self.__updater_widget, self.tr("Apply Update"))
 
         self.__update_creator_widget = UpdateCreatorWidget(self.service)

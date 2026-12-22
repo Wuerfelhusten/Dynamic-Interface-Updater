@@ -7,8 +7,6 @@ from typing import Optional, override
 
 from cutleast_core_lib.core.config.base_config import BaseConfig
 
-from core.update.merge.conflict_choice import ConflictChoice
-
 
 class Config(BaseConfig):
     """
@@ -17,9 +15,6 @@ class Config(BaseConfig):
 
     debug_mode: bool = False
     """Toggles debug logging."""
-
-    conflict_choice: ConflictChoice = ConflictChoice.Update
-    """Side that wins conflicts between update and reskin by default."""
 
     def apply_from_namespace(self, namespace: Namespace) -> None:
         """

@@ -27,6 +27,9 @@ class SwfWriter:
     Writes merged decisions into a reskin: definitions first (copying new characters
     when needed), then frames, slots and file properties; new exports and class scripts
     are inserted last. Tags without decisions keep their bytes.
+
+    The writer is symmetric: updating a reskin starts from the new version, so there the
+    reskin takes the place of the update here and the new version that of the reskin.
     """
 
     DEFINITION_KINDS: frozenset[ElementKind] = frozenset(
@@ -91,6 +94,12 @@ class SwfWriter:
         return self.__copier.copied
 
     @property
+    def missing_ids(self) -> set[int]:
+        """Ids given to characters that are used but exist in neither file."""
+
+        return self.__copier.missing_ids
+
+    @property
     def copied_references(self) -> dict[str, str]:
         """
         References to characters that only exist in the new version mapped to the
@@ -121,7 +130,7 @@ class SwfWriter:
         """
 
         writing: list[MergeDecision] = [
-            decision for decision in decisions if decision.outcome.writes
+            decision for decision in decisions if decision.writes
         ]
         failures: list[WriteFailure] = []
 

@@ -123,9 +123,19 @@ class FrameWriter:
             if decision.key.kind == ElementKind.FrameLabel
             else FrameWriter.SCRIPT_TAG
         )
-        for tag in editor.get_frame_tags(frame):
-            if str(tag.getTagName()) == tag_name:
-                editor.remove(tag)
+        reskin_tags: list[jpype.JObject] = [
+            tag
+            for tag in editor.get_frame_tags(frame)
+            if str(tag.getTagName()) == tag_name
+        ]
+        if decision.script is not None:
+            # Only scripts of frames with a single script are merged.
+            reskin_tags[0].setActionBytes(decision.script)
+            reskin_tags[0].setModified(True)
+            return
+
+        for tag in reskin_tags:
+            editor.remove(tag)
 
         update_tags: list[jpype.JObject] = [
             tag

@@ -21,6 +21,9 @@ class ScriptReport(BaseModel, frozen=True):
     outcome: MergeOutcome
     """What happened to the script."""
 
+    written: bool
+    """Whether the reskin's script was changed."""
+
     update_diff: str
     """Unified diff of the update's changes (old → new version)."""
 

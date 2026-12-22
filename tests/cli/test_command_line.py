@@ -97,8 +97,8 @@ class TestCommandLine:
 
     def test_create_and_apply(self, tmp_path: Path) -> None:
         """
-        Tests creating a package and applying it: without conflicts the exit code is 0,
-        with conflicts 1.
+        Tests creating a package and applying it: the exit code is 0 if nothing is left to
+        do, 1 if a change of the reskin gave way, and 2 if nothing was written.
         """
 
         # given
@@ -124,7 +124,17 @@ class TestCommandLine:
             "apply-update", str(package), str(recolored), "-o", str(tmp_path / "Out 1")
         )
         conflicting: int = TestCommandLine.run(
-            "apply-update", str(package), str(moved), "-o", str(tmp_path / "Out 2")
+            "apply-update",
+            str(package),
+            str(moved),
+            "-o",
+            str(tmp_path / "Out 2"),
+            "--conflicts",
+            "update",
+        )
+        (recolored / "interface" / "menu.swf").write_bytes(b"broken")
+        failed: int = TestCommandLine.run(
+            "apply-update", str(package), str(recolored), "-o", str(tmp_path / "Out 3")
         )
 
         # then
@@ -133,7 +143,11 @@ class TestCommandLine:
         assert clean == CommandLine.EXIT_CLEAN
         assert (tmp_path / "Out 1" / "interface" / "menu.swf").is_file()
         assert (tmp_path / "Out 1 (DIU report).html").is_file()
-        assert conflicting == CommandLine.EXIT_CONFLICTS
+        assert conflicting == CommandLine.EXIT_CHECK
+        assert (tmp_path / "Out 2" / "interface" / "menu.swf").is_file()
+        assert failed == CommandLine.EXIT_ERRORS
+        assert not (tmp_path / "Out 3").exists()
+        assert (tmp_path / "Out 3 (DIU report).html").is_file()
 
     def test_create_without_version(self, tmp_path: Path) -> None:
         """

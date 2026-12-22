@@ -138,6 +138,30 @@ class TestSwfDocument:
             assert renumbered.get_placements(1)[0].character_id == 2
             assert renumbered.get_placements(SwfDocument.ROOT_ID)[0].character_id == 40
 
+    def test_renumber_characters_keeps_missing_characters_missing(self) -> None:
+        """
+        Tests that a placement of a character that does not exist stays empty when
+        another character gets the missing id.
+        """
+
+        # given
+        document: SwfDocument = (
+            SwfTestBuilder()
+            .add_shape(1, "#ff0000")
+            .add_sprite(2, [(1, 1, "icon"), (2, 9, None)])
+            .build()
+        )
+        assert document.missing_ids == {9}
+
+        # when
+        document.renumber_characters({1: 9})
+
+        # then
+        placements: list[TimelinePlacement] = document.get_placements(2)
+        assert document.character_ids == [2, 9]
+        assert placements[0].character_id == 9
+        assert document.missing_ids == {placements[1].character_id}
+
     @pytest.mark.parametrize(
         "ids, error",
         [({99: 5}, KeyError), ({1: 3}, ValueError)],

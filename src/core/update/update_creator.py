@@ -13,7 +13,6 @@ from core.swf.character_matcher import CharacterMatcher
 from core.swf.match_mode import MatchMode
 from core.swf.swf_document import SwfDocument
 from core.update.element.element_differ import ElementDiffer
-from core.update.element.element_kind import ElementKind
 from core.update.element.swf_diff import SwfDiff
 
 from .model.file_handling import FileHandling
@@ -39,11 +38,6 @@ class UpdateCreator:
 
     SCRIPTS_FOLDER: str = "scripts"
     """Folder of the decompiled scripts in a package."""
-
-    SCRIPT_KINDS: frozenset[ElementKind] = frozenset(
-        {ElementKind.ClassScript, ElementKind.FrameScript}
-    )
-    """Kinds of elements that are scripts."""
 
     UNSAFE_NAME_PATTERN: re.Pattern[str] = re.compile(r"[^A-Za-z0-9._-]+")
     """Characters replaced in names of files in a package."""
@@ -340,7 +334,7 @@ class UpdateCreator:
         scripts: list[ScriptDiff] = []
         used_names: set[str] = set()
         for change in diff.changes:
-            if change.key.kind not in UpdateCreator.SCRIPT_KINDS:
+            if change.key.kind not in ScriptExtractor.SCRIPT_KINDS:
                 continue
 
             old_source, new_source = extractor.extract(change.key)

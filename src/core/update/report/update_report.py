@@ -4,6 +4,8 @@ Copyright (c) Modding Forge
 
 from pydantic import BaseModel
 
+from core.update.model.file_update_status import FileUpdateStatus
+
 from .file_report import FileReport
 
 
@@ -24,8 +26,26 @@ class UpdateReport(BaseModel, frozen=True):
     tool_version: str
     """Version of the tool that applied the update."""
 
+    has_failed: bool
+    """Whether the reskin could not be updated and nothing was written."""
+
     files: list[FileReport]
     """Sections of the reskin's files."""
+
+    @property
+    def is_up_to_date(self) -> bool:
+        """Whether the update changes none of the reskin's files."""
+
+        return not any(
+            file.status
+            in (
+                FileUpdateStatus.Updated,
+                FileUpdateStatus.Replaced,
+                FileUpdateStatus.ForcedReplaced,
+                FileUpdateStatus.Failed,
+            )
+            for file in self.files
+        )
 
     @property
     def conflict_count(self) -> int:

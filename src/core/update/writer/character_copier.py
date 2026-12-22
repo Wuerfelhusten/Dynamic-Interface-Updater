@@ -34,6 +34,12 @@ class CharacterCopier:
     )
     """Root tags that use characters; definitions are inserted before them."""
 
+    ID_GAP: int = 100
+    """
+    Distance of the ids of copies to the largest id of the file, which leaves ids for
+    characters that later versions add.
+    """
+
     log: logging.Logger = logging.getLogger("CharacterCopier")
 
     __update: SwfDocument
@@ -43,6 +49,8 @@ class CharacterCopier:
     __copied: dict[int, int]
     __reskin_tags: dict[int, jpype.JObject]
     __next_id: int
+    __free_ids: set[int]
+    __missing_ids: set[int]
     __pending_exports: dict[str, int]
     __pending_class_scripts: list[jpype.JObject]
 
@@ -77,9 +85,25 @@ class CharacterCopier:
             for character_id in reskin.character_ids
             if reskin.has_definition(character_id)
         }
-        self.__next_id = max(reskin.character_ids, default=0) + 1
+        self.__next_id = (
+            max(set(reskin.character_ids) | reskin.missing_ids, default=0)
+            + CharacterCopier.ID_GAP
+        )
+        # Characters out of the way already keep their ids over all updates.
+        self.__free_ids = {
+            character_id
+            for character_id in update.character_ids
+            if character_id >= self.__next_id
+        }
+        self.__missing_ids = set()
         self.__pending_exports = {}
         self.__pending_class_scripts = []
+
+    @property
+    def missing_ids(self) -> set[int]:
+        """Ids given to characters that are used but exist in neither file."""
+
+        return set(self.__missing_ids)
 
     @property
     def copied(self) -> dict[int, int]:
@@ -177,7 +201,7 @@ class CharacterCopier:
         if not self.__update.has_definition(update_id):
             return self.__copy_import(update_id)
 
-        reskin_id: int = self.allocate_id()
+        reskin_id: int = self.__allocate_id(update_id)
         self.__copied[update_id] = reskin_id
 
         references: list[int] = self.__update.get_references(update_id)
@@ -212,11 +236,20 @@ class CharacterCopier:
 
         return reskin_id
 
-    def allocate_id(self) -> int:
+    def __allocate_id(self, update_id: int) -> int:
         """
+        Args:
+            update_id (int): Id of the character in its own file.
+
         Returns:
-            int: An unused character id of the reskin.
+            int: An unused character id: its own one if that is out of the way.
         """
+
+        if update_id in self.__free_ids:
+            return update_id
+
+        while self.__next_id in self.__free_ids:
+            self.__next_id += 1
 
         reskin_id: int = self.__next_id
         self.__next_id += 1
@@ -286,7 +319,8 @@ class CharacterCopier:
 
     def __copy_import(self, update_id: int) -> int:
         """
-        Imports a character the new version imports, under the same name.
+        Imports a character the new version imports, under the same name. Characters that
+        are used but do not exist get an unused id.
 
         Args:
             update_id (int): Id of the imported character in the new version.
@@ -307,7 +341,14 @@ class CharacterCopier:
             None,
         )
         if name is None:
-            raise KeyError(f"Character {update_id} does not exist in the update.")
+            if update_id not in self.__update.missing_ids:
+                raise KeyError(f"Character {update_id} does not exist in the update.")
+
+            # Flash shows nothing there; it must not become another character.
+            missing_id: int = self.__allocate_id(update_id)
+            self.__missing_ids.add(missing_id)
+            self.__copied[update_id] = missing_id
+            return missing_id
 
         existing_id: Optional[int] = self.__reskin.imports.get(name)
         if existing_id is not None:
@@ -321,7 +362,7 @@ class CharacterCopier:
             and name in [str(import_name) for import_name in tag.names]
         )
         import_tag: jpype.JObject = self.__clone(source_tag)
-        reskin_id: int = self.allocate_id()
+        reskin_id: int = self.__allocate_id(update_id)
         import_tag.tags.clear()
         import_tag.names.clear()
         import_tag.tags.add(jpype.JInt(reskin_id))

@@ -84,6 +84,73 @@ class UpdatePackageFile:
                 f"'{path}' contains no {UpdatePackage.MANIFEST_NAME}."
             )
 
+        return UpdateBundle(
+            package=UpdatePackageFile.__parse_manifest(manifest, path), contents=files
+        )
+
+    @staticmethod
+    def load_manifest(path: Path) -> UpdatePackage:
+        """
+        Loads only the manifest of a package, which is much faster than all of it.
+
+        Args:
+            path (Path): Path of the zip file or the folder.
+
+        Raises:
+            FileNotFoundError: When the package has no manifest.
+            ValueError: When the package needs a newer version of DIU.
+
+        Returns:
+            UpdatePackage: The manifest.
+        """
+
+        if not UpdatePackageFile.is_package(path):
+            raise FileNotFoundError(
+                f"'{path}' contains no {UpdatePackage.MANIFEST_NAME}."
+            )
+
+        manifest: bytes
+        if path.is_file():
+            with zipfile.ZipFile(path) as archive:
+                manifest = archive.read(UpdatePackage.MANIFEST_NAME)
+        else:
+            manifest = (path / UpdatePackage.MANIFEST_NAME).read_bytes()
+
+        return UpdatePackageFile.__parse_manifest(manifest, path)
+
+    @staticmethod
+    def is_package(path: Path) -> bool:
+        """
+        Args:
+            path (Path): Path of a file or folder.
+
+        Returns:
+            bool: Whether it is an update package.
+        """
+
+        if path.is_dir():
+            return (path / UpdatePackage.MANIFEST_NAME).is_file()
+
+        if not zipfile.is_zipfile(path):
+            return False
+
+        with zipfile.ZipFile(path) as archive:
+            return UpdatePackage.MANIFEST_NAME in archive.namelist()
+
+    @staticmethod
+    def __parse_manifest(manifest: bytes, path: Path) -> UpdatePackage:
+        """
+        Args:
+            manifest (bytes): Content of a manifest.
+            path (Path): Path of its package, for the error.
+
+        Raises:
+            ValueError: When the package needs a newer version of DIU.
+
+        Returns:
+            UpdatePackage: The manifest.
+        """
+
         package: UpdatePackage = UpdatePackage.model_validate_json(manifest)
         if package.format_version > UpdatePackage.FORMAT_VERSION:
             raise ValueError(
@@ -91,4 +158,4 @@ class UpdatePackageFile:
                 "version of DIU."
             )
 
-        return UpdateBundle(package=package, contents=files)
+        return package

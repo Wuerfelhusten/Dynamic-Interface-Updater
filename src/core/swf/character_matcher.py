@@ -9,6 +9,8 @@ from typing import Optional
 from .character_mapping import CharacterMapping
 from .match_mode import MatchMode
 from .match_rule import MatchRule
+from .order_aligner import OrderAligner
+from .structure_signature import StructureSignature
 from .swf_document import SwfDocument
 from .tag_fingerprint import TagFingerprint
 
@@ -32,6 +34,7 @@ class CharacterMatcher:
     __expanded_timelines: set[int]
     __source_fingerprints: dict[int, str]
     __target_fingerprints: dict[int, str]
+    __placements: "dict[tuple[bool, int], CharacterMatcher.__Placements]"
 
     def __init__(
         self, source: SwfDocument, target: SwfDocument, mode: MatchMode
@@ -53,6 +56,7 @@ class CharacterMatcher:
         self.__expanded_timelines = set()
         self.__source_fingerprints = {}
         self.__target_fingerprints = {}
+        self.__placements = {}
 
     def match(self) -> CharacterMapping:
         """
@@ -62,16 +66,80 @@ class CharacterMatcher:
             CharacterMapping: The result.
         """
 
+        mapping: CharacterMapping
+        if self.__mode == MatchMode.SeparateBuilds:
+            self.__reset()
+            self.__match_names()
+            self.__match_contents()
+            mapping = self.__create_mapping()
+        else:
+            mapping = self.__match_lineage()
+
+        self.log.debug(
+            f"Matched {len(mapping.pairs)} of {len(self.__source.character_ids)} "
+            f"character(s) ({dict(Counter(mapping.rules.values()))}); "
+            f"{len(mapping.unmatched_source)} unmatched in the source, "
+            f"{len(mapping.unmatched_target)} in the target."
+        )
+
+        return mapping
+
+    def __match_lineage(self) -> CharacterMapping:
+        """
+        Matches files of the same lineage once by ids and, unless all fit, once by the
+        order of the definitions, which survives shifted ids. The placements tell which
+        one is right.
+
+        Returns:
+            CharacterMapping: The better result, the one by ids if both are equal.
+        """
+
+        self.__reset()
+        self.__match_same_ids()
+        self.__match_names()
+        self.__match_contents()
+        by_id: CharacterMapping = self.__create_mapping()
+        id_score: tuple[int, int] = self.__score()
+        if id_score[1] == 0:
+            return by_id
+
+        self.__reset()
+        self.__match_names()
+        self.__match_leaf_contents()
+        for source_id, target_id in OrderAligner.align(
+            self.__source, self.__target, self.__pairs
+        ):
+            self.__add(source_id, target_id, MatchRule.Order)
+        self.__match_contents()
+        by_order: CharacterMapping = self.__create_mapping()
+        order_score: tuple[int, int] = self.__score()
+        self.log.debug(
+            f"Placements (consistent, contradicting) by id: {id_score}, by order: "
+            f"{order_score}."
+        )
+
+        return (
+            by_order
+            if order_score[0] - order_score[1] > id_score[0] - id_score[1]
+            else by_id
+        )
+
+    def __reset(self) -> None:
+        """
+        Forgets all matches.
+        """
+
         self.__pairs = {SwfDocument.ROOT_ID: SwfDocument.ROOT_ID}
         self.__matched_targets = {SwfDocument.ROOT_ID}
         self.__rules = {}
         self.__contradictions = {}
         self.__expanded_timelines = set()
+        self.__source_fingerprints = {}
 
-        if self.__mode == MatchMode.SameLineage:
-            self.__match_same_ids()
-
-        self.__match_names()
+    def __match_contents(self) -> None:
+        """
+        Matches by contents and placements until no further match is found.
+        """
 
         found: bool = True
         while found:
@@ -81,7 +149,46 @@ class CharacterMatcher:
             found_fingerprints: bool = self.__match_fingerprints()
             found = found_leaves or found_children or found_fingerprints
 
-        mapping = CharacterMapping(
+    def __score(self) -> tuple[int, int]:
+        """
+        Checks the matches against the placements at equal places of matched timelines
+        and the names of the characters.
+
+        Returns:
+            tuple[int, int]: Numbers of consistent and contradicting pieces of evidence.
+        """
+
+        consistent: int = 0
+        contradicting: int = len(self.__contradictions)
+        for source_id, target_id in self.__pairs.items():
+            if not self.__source.is_timeline(source_id):
+                continue
+
+            source_slots: dict[tuple[int, int], tuple[int, Optional[str]]] = (
+                self.__get_placements(self.__source, source_id).slots
+            )
+            target_slots: dict[tuple[int, int], tuple[int, Optional[str]]] = (
+                self.__get_placements(self.__target, target_id).slots
+            )
+            for slot, (source_child_id, source_name) in source_slots.items():
+                target_child_id, target_name = target_slots.get(slot, (None, None))
+                if (
+                    self.__pairs.get(source_child_id) == target_child_id
+                    and source_name == target_name
+                ):
+                    consistent += 1
+                else:
+                    contradicting += 1
+
+        return consistent, contradicting
+
+    def __create_mapping(self) -> CharacterMapping:
+        """
+        Returns:
+            CharacterMapping: The current matches.
+        """
+
+        return CharacterMapping(
             pairs={
                 source_id: target_id
                 for source_id, target_id in self.__pairs.items()
@@ -100,15 +207,6 @@ class CharacterMatcher:
             ],
             contradictions=dict(self.__contradictions),
         )
-
-        self.log.debug(
-            f"Matched {len(mapping.pairs)} of {len(self.__source.character_ids)} "
-            f"character(s) ({dict(Counter(mapping.rules.values()))}); "
-            f"{len(mapping.unmatched_source)} unmatched in the source, "
-            f"{len(mapping.unmatched_target)} in the target."
-        )
-
-        return mapping
 
     def __add(self, source_id: int, target_id: int, rule: MatchRule) -> bool:
         """
@@ -130,7 +228,7 @@ class CharacterMatcher:
 
             return False
 
-        if self.__source.get_type(source_id) != self.__target.get_type(target_id):
+        if not self.__has_equal_type(source_id, target_id):
             return False
 
         self.__pairs[source_id] = target_id
@@ -138,6 +236,21 @@ class CharacterMatcher:
         self.__rules[source_id] = rule
 
         return True
+
+    def __has_equal_type(self, source_id: int, target_id: int) -> bool:
+        """
+        Args:
+            source_id (int): Id of the source character.
+            target_id (int): Id of the target character.
+
+        Returns:
+            bool: Whether both are of the same kind; redrawn graphics may have another
+                type.
+        """
+
+        return StructureSignature.get_kind(
+            self.__source.get_type(source_id)
+        ) == StructureSignature.get_kind(self.__target.get_type(target_id))
 
     def __match_same_ids(self) -> None:
         """
@@ -211,10 +324,10 @@ class CharacterMatcher:
                 continue
 
             self.__expanded_timelines.add(source_id)
-            source: CharacterMatcher.__Placements = CharacterMatcher.__collect(
+            source: CharacterMatcher.__Placements = self.__get_placements(
                 self.__source, source_id
             )
-            target: CharacterMatcher.__Placements = CharacterMatcher.__collect(
+            target: CharacterMatcher.__Placements = self.__get_placements(
                 self.__target, target_id
             )
 
@@ -273,6 +386,26 @@ class CharacterMatcher:
             self.frame_names = defaultdict(set)
             self.slots = {}
 
+    def __get_placements(
+        self, document: SwfDocument, timeline_id: int
+    ) -> "CharacterMatcher.__Placements":
+        """
+        Gets the (cached) placements of a timeline.
+
+        Args:
+            document (SwfDocument): The source or the target.
+            timeline_id (int): Id of the timeline.
+
+        Returns:
+            CharacterMatcher.__Placements: The indexed placements.
+        """
+
+        key: tuple[bool, int] = (document is self.__source, timeline_id)
+        if key not in self.__placements:
+            self.__placements[key] = CharacterMatcher.__collect(document, timeline_id)
+
+        return self.__placements[key]
+
     @staticmethod
     def __collect(
         document: SwfDocument, timeline_id: int
@@ -289,7 +422,12 @@ class CharacterMatcher:
         """
 
         placements = CharacterMatcher.__Placements()
+        character_ids: set[int] = set(document.character_ids)
         for placement in document.get_placements(timeline_id):
+            # Deleting a character in FFDec can leave placements of it behind.
+            if placement.character_id not in character_ids:
+                continue
+
             placements.slots[(placement.frame, placement.depth)] = (
                 placement.character_id,
                 placement.instance_name,

@@ -10,6 +10,7 @@ from core.update.element.change_kind import ChangeKind
 from core.update.element.element_key import ElementKey
 
 from .merge_outcome import MergeOutcome
+from .script_conflict import ScriptConflict
 
 
 class MergeDecision(BaseModel, frozen=True):
@@ -55,3 +56,31 @@ class MergeDecision(BaseModel, frozen=True):
     Parts of a structured value (like a matrix) taken from the update, when update and
     reskin changed different parts of it; empty if the whole value is taken.
     """
+
+    script: Optional[bytes] = None
+    """Bytecode of the script merged from the changes of update and reskin, if any."""
+
+    script_conflicts: list[ScriptConflict] = []
+    """
+    Functions and variables of a merged script that both changed differently, decided by
+    the user or not.
+    """
+
+    @property
+    def writes(self) -> bool:
+        """Whether the decision changes the reskin."""
+
+        return self.outcome.writes or self.script is not None
+
+    @property
+    def subject(self) -> str:
+        """Readable name of what was decided: the field or the parts of a script."""
+
+        return (
+            ", ".join(
+                conflict.name
+                for conflict in self.script_conflicts
+                if conflict.choice is None
+            )
+            or self.field
+        )

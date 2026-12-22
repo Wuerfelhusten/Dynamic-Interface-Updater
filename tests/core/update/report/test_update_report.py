@@ -138,7 +138,7 @@ class TestUpdateReport:
         markdown: str = MarkdownReportWriter.render(report)
 
         # then
-        assert markdown.startswith("# Test Mod: reskin updated to 2.0")
+        assert markdown.startswith("# Test Mod: reskin update to 2.0")
         assert "### Conflicts (1)" in markdown
         assert "### New parts to restyle (1)" in markdown
         conflict_id: Optional[str] = report.files[0].conflicts[0].conflict_id

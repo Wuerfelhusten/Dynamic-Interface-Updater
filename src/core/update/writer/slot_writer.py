@@ -171,6 +171,12 @@ class SlotWriter:
                 )
                 continue
 
+            if decision.field == SlotState.CHARACTER:
+                frames[frame] = state.with_character(
+                    update_state.character_id, update_state.new_instance
+                )
+                continue
+
             value: object = update_state.get_value(decision.field)
             if decision.parts:
                 value = StructureMerger.merge(
@@ -476,7 +482,8 @@ class SlotWriter:
             tag.colorTransform = (
                 None
                 if value is None
-                else SlotWriter.__get_type_class("CXFORMWITHALPHA")(value)
+                # The copy constructor would add terms the value lacks.
+                else jpype.JClass("com.jpexs.helpers.Helper").deepCopy(value)
             )
             tag.placeFlagHasColorTransform = value is not None
         elif name == "name":

@@ -6,6 +6,8 @@ import logging
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+from cutleast_core_lib.core.utilities.exe_info import get_current_path
+
 from core.mod.mod_contents import ModContents
 from core.mod.mod_loader import ModLoader
 from core.mod.mod_output_writer import ModOutputWriter
@@ -22,6 +24,7 @@ from .report.update_report import UpdateReport
 from .report.update_report_builder import UpdateReportBuilder
 from .reskin_updater import ReskinUpdater
 from .update_creator import UpdateCreator
+from .package_library import PackageLibrary
 from .update_package_file import UpdatePackageFile
 
 
@@ -37,14 +40,22 @@ class UpdateService:
     log: logging.Logger = logging.getLogger("UpdateService")
 
     __tool_version: str
+    __library: PackageLibrary
 
-    def __init__(self, tool_version: str) -> None:
+    def __init__(
+        self, tool_version: str, library: Optional[PackageLibrary] = None
+    ) -> None:
         """
         Args:
             tool_version (str): Version of DIU, written into packages and reports.
+            library (Optional[PackageLibrary], optional):
+                Finds packages for reskins. Defaults to None, the folder next to DIU.
         """
 
         self.__tool_version = tool_version
+        self.__library = library or PackageLibrary(
+            get_current_path() / PackageLibrary.FOLDER_NAME
+        )
 
     def create_update(
         self,
@@ -111,29 +122,45 @@ class UpdateService:
         return bundle
 
     def apply_update(
-        self, package: Path, reskin: Path, output: Path, policy: MergePolicy
+        self,
+        package: Optional[Path],
+        reskin: Path,
+        output: Path,
+        policy: Optional[MergePolicy] = None,
     ) -> tuple[UpdateResult, UpdateReport, Path]:
         """
         Applies an update package to a reskin on disk and writes the updated reskin as
-        mod folder, with the report next to it.
+        mod folder, with the report next to it. If the reskin can not be updated safely
+        or is up to date, only the report is written.
 
         Args:
-            package (Path): The package: a `.zip` file or a folder.
+            package (Optional[Path]):
+                The package: a `.zip` file or a folder; None to find it in the folder with
+                packages next to DIU.
             reskin (Path): The reskin: an SWF file, a mod folder or a mod archive.
             output (Path): Folder to write the updated reskin into.
-            policy (MergePolicy): Decides conflicts.
+            policy (Optional[MergePolicy], optional):
+                Decides conflicts. Defaults to None, the side that owns the element wins.
+
+        Raises:
+            FileNotFoundError: When no package for the reskin is found.
 
         Returns:
             tuple[UpdateResult, UpdateReport, Path]:
                 The result, the report and the path of the HTML report.
         """
 
-        bundle: UpdateBundle = UpdatePackageFile.load(package)
         loader = ModLoader()
         try:
             reskin_mod: ModContents = loader.load(reskin)
-            result: UpdateResult = ReskinUpdater(bundle, policy).update(reskin_mod.files)
-            ModOutputWriter.write(reskin_mod, result, output)
+            bundle: UpdateBundle = UpdatePackageFile.load(
+                package or self.__library.find(reskin_mod.files)
+            )
+            result: UpdateResult = ReskinUpdater(bundle, policy or MergePolicy()).update(
+                reskin_mod.files
+            )
+            if result.outputs:
+                ModOutputWriter.write(reskin_mod, result, output)
         finally:
             loader.clean()
 
@@ -143,6 +170,7 @@ class UpdateService:
         report_path: Path = output.with_name(
             f"{output.name}{UpdateService.REPORT_SUFFIX}.html"
         )
+        report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(HtmlReportWriter.render(report), "utf-8")
         report_path.with_suffix(".md").write_text(
             MarkdownReportWriter.render(report), "utf-8"

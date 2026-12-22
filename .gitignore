@@ -3,6 +3,7 @@
 /dist
 /experiments
 /main.dist
+/packages
 /src/resources_rc.py
 /.pytest_cache
 /.venv

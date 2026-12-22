@@ -128,6 +128,28 @@ class SwfDocument:
         return sorted(set(self.__characters) | set(self.__imports.values()))
 
     @property
+    def definition_order(self) -> list[int]:
+        """Ids of the defined characters in the order of their definitions."""
+
+        return list(self.__characters)
+
+    @property
+    def missing_ids(self) -> set[int]:
+        """
+        Ids that are used but belong to no character, for example because a character
+        was deleted in FFDec while a sprite still places it. Flash shows nothing there.
+        """
+
+        used: set[int] = {
+            placement.character_id
+            for placement in self.get_placements(SwfDocument.ROOT_ID)
+        }
+        for character_id in self.__characters:
+            used.update(self.get_references(character_id))
+
+        return used - set(self.character_ids)
+
+    @property
     def exports(self) -> dict[str, int]:
         """Export (linkage) names mapped to the ids of the exported characters."""
 
@@ -153,6 +175,23 @@ class SwfDocument:
         """
 
         return dict(self.__class_scripts)
+
+    @property
+    def scripts(self) -> list[jpype.JObject]:
+        """The class scripts and the frame scripts of all timelines."""
+
+        script_class: jpype.JClass = jpype.JClass(
+            "com.jpexs.decompiler.flash.tags.DoActionTag"
+        )
+        tags: list[jpype.JObject] = list(self.__swf.getTags())
+        for character_id in self.__characters:
+            if self.is_timeline(character_id):
+                tags.extend(self.__characters[character_id].getTags())
+
+        return [
+            *self.__class_scripts.values(),
+            *(tag for tag in tags if script_class.class_.isInstance(tag)),
+        ]
 
     @property
     def header(self) -> dict[str, str]:
@@ -205,15 +244,20 @@ class SwfDocument:
         if len(set(final_ids)) != len(final_ids):
             raise ValueError("Several characters would get the same id.")
 
-        used: set[int] = existing | set(changed.values())
+        # A missing character must not appear because its id gets used.
+        missing_ids: set[int] = self.missing_ids
+        exposed: list[int] = sorted(missing_ids & set(changed.values()))
+        used: set[int] = existing | missing_ids | set(changed.values())
         free_ids: list[int] = [
             free_id
             for free_id in range(1, SwfDocument.MAX_CHARACTER_ID + 1)
             if free_id not in used
-        ][: len(changed)]
-        if len(free_ids) < len(changed):
+        ][: len(changed) + len(exposed)]
+        if len(free_ids) < len(changed) + len(exposed):
             raise ValueError("Not enough free character ids to renumber the characters.")
 
+        for missing_id, free_id in zip(exposed, reversed(free_ids)):
+            self.__replace_character(missing_id, free_id)
         for character_id, free_id in zip(changed, free_ids):
             self.__replace_character(character_id, free_id)
         for new_id, free_id in zip(changed.values(), free_ids):

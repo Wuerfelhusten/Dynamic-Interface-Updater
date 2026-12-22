@@ -13,6 +13,9 @@ class MergeOutcome(StrEnum):
     Applied = "applied"
     """The reskin did not touch the element; the update's change is applied."""
 
+    Merged = "merged"
+    """Both changed different parts of a script; the changes of both are kept."""
+
     AlreadyPresent = "already_present"
     """The reskin already has the update's result; nothing to do."""
 
@@ -26,7 +29,11 @@ class MergeOutcome(StrEnum):
     def writes(self) -> bool:
         """Whether the update's change is written into the reskin."""
 
-        return self in (MergeOutcome.Applied, MergeOutcome.ConflictUpdate)
+        return self in (
+            MergeOutcome.Applied,
+            MergeOutcome.Merged,
+            MergeOutcome.ConflictUpdate,
+        )
 
     @property
     def is_conflict(self) -> bool:

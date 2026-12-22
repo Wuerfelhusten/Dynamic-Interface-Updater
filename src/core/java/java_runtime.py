@@ -89,6 +89,11 @@ class JavaRuntime(Singleton):
                 f"'{self.__res_path / JavaRuntime.LIBRARY_FOLDER}'."
             )
 
+        # Destroying the virtual machine waits for every thread attached to it, like
+        # FFDec's idle workers and finished worker threads of the application. The
+        # process exit releases the virtual machine instead.
+        jpype.config.destroy_jvm = False
+
         self.log.info(f"Starting Java virtual machine from '{self.jvm_path}'...")
         jpype.startJVM(
             str(self.jvm_path),
@@ -107,8 +112,4 @@ class JavaRuntime(Singleton):
         if JavaRuntime.is_running():
             self.log.info("Shutting down Java virtual machine...")
 
-            # Destroying the virtual machine waits for every thread attached to it,
-            # including finished worker threads of the application, and never returns.
-            # The process exit releases the virtual machine instead.
-            jpype.config.destroy_jvm = False
             jpype.shutdownJVM()

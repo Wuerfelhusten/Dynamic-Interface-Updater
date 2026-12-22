@@ -13,11 +13,12 @@ from core.update.element.field_change import FieldChange
 from core.update.merge.merge_decision import MergeDecision
 from core.update.merge.merge_outcome import MergeOutcome
 from core.update.model.file_update_result import FileUpdateResult
+from core.update.model.file_update_status import FileUpdateStatus
 from core.update.model.update_bundle import UpdateBundle
 from core.update.model.update_file import UpdateFile
 from core.update.model.update_file_source import UpdateFileSource
 from core.update.model.update_result import UpdateResult
-from core.update.update_creator import UpdateCreator
+from core.update.script_extractor import ScriptExtractor
 
 from .file_report import FileReport
 from .restyle_item import RestyleItem
@@ -61,6 +62,12 @@ class UpdateReportBuilder:
             UpdateReport: The report.
         """
 
+        certain_versions: set[str] = {
+            file_result.base_version
+            for file_result in result.files
+            if file_result.base_version is not None
+            and (file_result.base_score or 0) >= BaseDetector.MIN_SCORE
+        }
         files: dict[str, UpdateFile] = {
             update_file.path.lower(): update_file for update_file in bundle.package.files
         }
@@ -70,9 +77,13 @@ class UpdateReportBuilder:
             target_version=bundle.package.target_version,
             source_versions=bundle.package.source_versions,
             tool_version=tool_version,
+            has_failed=result.has_failed,
             files=[
                 UpdateReportBuilder.__build_file(
-                    bundle, file_result, files.get(file_result.path.lower())
+                    bundle,
+                    file_result,
+                    files.get(file_result.path.lower()),
+                    certain_versions,
                 )
                 for file_result in result.files
             ],
@@ -80,7 +91,10 @@ class UpdateReportBuilder:
 
     @staticmethod
     def __build_file(
-        bundle: UpdateBundle, result: FileUpdateResult, update_file: Optional[UpdateFile]
+        bundle: UpdateBundle,
+        result: FileUpdateResult,
+        update_file: Optional[UpdateFile],
+        certain_versions: set[str],
     ) -> FileReport:
         """
         Builds the section of a file.
@@ -89,6 +103,8 @@ class UpdateReportBuilder:
             bundle (UpdateBundle): The applied package.
             result (FileUpdateResult): The file's result.
             update_file (Optional[UpdateFile]): The file's entry in the package, if any.
+            certain_versions (set[str]):
+                Old versions that files of the reskin match clearly.
 
         Returns:
             FileReport: The section.
@@ -113,8 +129,7 @@ class UpdateReportBuilder:
         written: list[MergeDecision] = [
             decision
             for decision in result.decisions
-            if decision.outcome.writes
-            and decision.key.kind not in UpdateCreator.SCRIPT_KINDS
+            if decision.writes and decision.key.kind not in ScriptExtractor.SCRIPT_KINDS
         ]
 
         return FileReport(
@@ -123,10 +138,15 @@ class UpdateReportBuilder:
             base_version=result.base_version,
             base_score=result.base_score,
             uncertain_base=(
-                result.base_score is not None
-                and result.base_score < BaseDetector.MIN_SCORE
+                result.status == FileUpdateStatus.Updated
+                and result.base_version not in certain_versions
             ),
             conflicts=[d for d in result.decisions if d.outcome.is_conflict],
+            decided_scripts=[
+                decision
+                for decision in result.decisions
+                if decision.script_conflicts and not decision.outcome.is_conflict
+            ],
             restyle=UpdateReportBuilder.__find_restyle(result.decisions, update_changes),
             applied=UpdateReportBuilder.__group_decisions(written, update_changes),
             already_present=sum(
@@ -138,11 +158,12 @@ class UpdateReportBuilder:
                 ScriptReport(
                     label=decision.label,
                     outcome=decision.outcome,
+                    written=decision.writes,
                     update_diff=script_diffs.get(decision.key, ""),
                     reskin_diff=result.reskin_script_diffs.get(decision.label),
                 )
                 for decision in result.decisions
-                if decision.key.kind in UpdateCreator.SCRIPT_KINDS
+                if decision.key.kind in ScriptExtractor.SCRIPT_KINDS
             ],
             failures=[failure for failure in result.failures if not failure.kept],
             kept=[failure for failure in result.failures if failure.kept],

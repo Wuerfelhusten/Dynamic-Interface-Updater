@@ -76,7 +76,10 @@ class App(BaseApp, Singleton):
         self.java_runtime = JavaRuntime(self.res_path)
 
         return MainWindow(
-            logger=self.logger, config=self.config, tool_version=App.APP_VERSION
+            logger=self.logger,
+            config=self.config,
+            tool_version=App.APP_VERSION,
+            data_path=self.data_path,
         )
 
     @override

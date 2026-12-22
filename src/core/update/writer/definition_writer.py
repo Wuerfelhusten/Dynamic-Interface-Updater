@@ -241,6 +241,11 @@ class DefinitionWriter:
                 self.__reskin.swf.removeTag(existing)
             return
 
+        if decision.script is not None and existing is not None:
+            existing.setActionBytes(decision.script)
+            existing.setModified(True)
+            return
+
         update_script: jpype.JObject = self.__update.class_scripts[update_id]
         if existing is not None:
             existing.setActionBytes(SwfDocument.get_action_bytes(update_script))

@@ -13,7 +13,8 @@ from core.java.java_runtime import JavaRuntime
 from core.update.merge.conflict_choice import ConflictChoice
 from core.update.merge.merge_policy import MergePolicy
 from core.update.model.file_handling import FileHandling
-from core.update.model.update_result import UpdateResult
+from core.update.report.report_texts import ReportTexts
+from core.update.report.update_verdict import UpdateVerdict
 from core.update.update_service import UpdateService
 
 
@@ -29,13 +30,16 @@ class CommandLine:
     """Command that applies an update package to a reskin."""
 
     EXIT_CLEAN: int = 0
-    """Exit code: everything worked without conflicts."""
+    """Exit code: everything worked and nothing is left to do."""
 
-    EXIT_CONFLICTS: int = 1
-    """Exit code: the update was applied, with conflicts decided by the policy."""
+    EXIT_CHECK: int = 1
+    """Exit code: the reskin was updated, but parts of it need a look."""
 
     EXIT_ERRORS: int = 2
-    """Exit code: something failed."""
+    """Exit code: something failed; no reskin was written."""
+
+    AUTO_PACKAGE: str = "auto"
+    """Stands for the package found in the folder next to DIU."""
 
     VERSION_SEPARATOR: str = "@"
     """Separates a path from its version, as in `OpenRaceMenu.zip@0.9.6`."""
@@ -108,7 +112,11 @@ class CommandLine:
         apply: ArgumentParser = commands.add_parser(
             CommandLine.APPLY_COMMAND, help="Updates a reskin with an update package."
         )
-        apply.add_argument("package", help="The update package (.zip or folder).")
+        apply.add_argument(
+            "package",
+            help="The update package (.zip or folder), or 'auto' to find it in the "
+            "folder 'packages' next to DIU.",
+        )
         apply.add_argument(
             "reskin", help="The reskin: SWF file, mod folder or archive (zip, 7z, rar)."
         )
@@ -118,9 +126,8 @@ class CommandLine:
         apply.add_argument(
             "--conflicts",
             choices=[choice.value for choice in ConflictChoice],
-            default=ConflictChoice.Update.value,
-            help="Side that wins conflicts (default: update; reskin is not "
-            "recommended).",
+            help="Side that wins all conflicts (default: the reskin for its look, the "
+            "update for everything scripts rely on).",
         )
         apply.add_argument(
             "--choose",
@@ -206,24 +213,37 @@ class CommandLine:
                 raise ValueError(f"'{value}' is no CONFLICT_ID=update|reskin.")
             choices[conflict_id] = ConflictChoice(choice)
 
-        result: UpdateResult
-        result, _, report_path = UpdateService(self.__tool_version).apply_update(
-            Path(arguments.package),
+        result, report, report_path = UpdateService(self.__tool_version).apply_update(
+            (
+                None
+                if arguments.package == CommandLine.AUTO_PACKAGE
+                else Path(arguments.package)
+            ),
             Path(arguments.reskin),
             Path(arguments.output),
-            MergePolicy(default=ConflictChoice(arguments.conflicts), choices=choices),
+            MergePolicy(
+                default=(
+                    None
+                    if arguments.conflicts is None
+                    else ConflictChoice(arguments.conflicts)
+                ),
+                choices=choices,
+            ),
         )
-        self.log.info(f"Updated reskin written to '{arguments.output}'.")
+        self.log.info(ReportTexts.describe_verdict(report))
+        for check in ReportTexts.list_checks(report):
+            self.log.info(f"- {check}")
+        if result.outputs:
+            self.log.info(f"Updated reskin written to '{arguments.output}'.")
         self.log.info(f"Report: '{report_path}'.")
 
-        if result.has_errors:
-            return CommandLine.EXIT_ERRORS
-
-        return (
-            CommandLine.EXIT_CONFLICTS
-            if result.has_conflicts
-            else CommandLine.EXIT_CLEAN
-        )
+        match ReportTexts.get_verdict(report):
+            case UpdateVerdict.Clean:
+                return CommandLine.EXIT_CLEAN
+            case UpdateVerdict.Check:
+                return CommandLine.EXIT_CHECK
+            case UpdateVerdict.Failed:
+                return CommandLine.EXIT_ERRORS
 
     @staticmethod
     def parse_input(value: str) -> tuple[Path, Optional[str]]:

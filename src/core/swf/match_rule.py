@@ -16,6 +16,12 @@ class MatchRule(StrEnum):
     Name = "name"
     """Equal export (linkage) or import name."""
 
+    Order = "order"
+    """
+    Same place in the order of the definitions, with equal kinds and names; only used
+    for files of the same lineage.
+    """
+
     LeafContent = "leaf_content"
     """Equal content of a character without references, unique in both files."""
 

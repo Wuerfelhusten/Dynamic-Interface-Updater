@@ -4,6 +4,8 @@ Copyright (c) Modding Forge
 
 from typing import Optional
 
+import pytest
+
 from core.update.element.change_kind import ChangeKind
 from core.update.element.element_change import ElementChange
 from core.update.element.element_key import ElementKey
@@ -69,7 +71,7 @@ class TestThreeWayMerger:
         Args:
             update (list[ElementChange]): Changes of the update.
             reskin (list[ElementChange]): Changes of the reskin.
-            policy (Optional[MergePolicy], optional): Policy. Defaults to update wins.
+            policy (Optional[MergePolicy], optional): Policy. Defaults to the owner wins.
             update_references (Optional[dict[str, str]], optional):
                 Corresponding references of new characters. Defaults to None.
 
@@ -117,8 +119,8 @@ class TestThreeWayMerger:
 
     def test_merge_conflict_follows_policy(self) -> None:
         """
-        Tests that different changes of a field are conflicts decided by the default
-        and by single choices.
+        Tests that different changes of a field are conflicts the owner of the element
+        wins, here the reskin for its look, unless a single choice decides otherwise.
         """
 
         # given
@@ -132,13 +134,13 @@ class TestThreeWayMerger:
         chosen: MergeDecision = TestThreeWayMerger.merge(
             [update],
             [reskin],
-            MergePolicy(choices={conflict_id: ConflictChoice.Reskin}),
+            MergePolicy(choices={conflict_id: ConflictChoice.Update}),
         )[0]
 
         # then
-        assert by_default.outcome == MergeOutcome.ConflictUpdate
+        assert by_default.outcome == MergeOutcome.ConflictReskin
         assert (by_default.base, by_default.update, by_default.reskin) == ("A", "B", "C")
-        assert chosen.outcome == MergeOutcome.ConflictReskin
+        assert chosen.outcome == MergeOutcome.ConflictUpdate
 
     def test_merge_removal_of_changed_element_is_conflict(self) -> None:
         """
@@ -178,6 +180,29 @@ class TestThreeWayMerger:
         # then
         assert decisions[0].outcome == MergeOutcome.Applied
 
+    @pytest.mark.parametrize(
+        "field, expected",
+        [
+            ("matrix", MergeOutcome.ConflictReskin),
+            ("character", MergeOutcome.ConflictReskin),
+            ("name", MergeOutcome.ConflictUpdate),
+        ],
+    )
+    def test_merge_conflict_follows_ownership(
+        self, field: str, expected: MergeOutcome
+    ) -> None:
+        """
+        Tests that the look of an instance belongs to the reskin and its name, which
+        scripts use, to the update.
+        """
+
+        # given
+        update = TestThreeWayMerger.change(ChangeKind.Changed, {field: ("A", "B")})
+        reskin = TestThreeWayMerger.change(ChangeKind.Changed, {field: ("A", "C")})
+
+        # when / then
+        assert TestThreeWayMerger.merge([update], [reskin])[0].outcome == expected
+
     def test_merge_new_references(self) -> None:
         """
         Tests that references to new characters only equal the reskin's when they are
@@ -199,7 +224,7 @@ class TestThreeWayMerger:
         )[0]
 
         # then
-        assert unknown.outcome == MergeOutcome.ConflictUpdate
+        assert unknown.outcome == MergeOutcome.ConflictReskin
         assert known.outcome == MergeOutcome.AlreadyPresent
 
     def test_merge_different_parts_of_structures(self) -> None:
@@ -245,5 +270,5 @@ class TestThreeWayMerger:
         decision: MergeDecision = TestThreeWayMerger.merge([update], [reskin])[0]
 
         # then
-        assert decision.outcome == MergeOutcome.ConflictUpdate
+        assert decision.outcome == MergeOutcome.ConflictReskin
         assert decision.parts == []

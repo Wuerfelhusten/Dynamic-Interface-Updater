@@ -2,6 +2,7 @@
 Copyright (c) Cutleast
 """
 
+from pathlib import Path
 from typing import override
 
 from cutleast_core_lib.core.utilities.logger import Logger
@@ -41,27 +42,31 @@ class MainWindow(ExtendedMainWindow):
         logger: Logger,
         config: Config,
         tool_version: str,
+        data_path: Path,
     ) -> None:
         """
         Args:
             logger (Logger): Application logger.
             config (Config): General configuration.
             tool_version (str): Version of DIU.
+            data_path (Path): Folder for the data of DIU.
         """
 
         super().__init__()
 
         self.__initial_size_applied = False
 
-        self.__init_ui(logger, config, tool_version)
+        self.__init_ui(logger, config, tool_version, data_path)
 
         self.__menu_bar.exit_signal.connect(self.close)
         self.__menu_bar.about_signal.connect(self.__show_about)
         self.__menu_bar.about_qt_signal.connect(self.__show_about_qt)
 
-    def __init_ui(self, logger: Logger, config: Config, tool_version: str) -> None:
+    def __init_ui(
+        self, logger: Logger, config: Config, tool_version: str, data_path: Path
+    ) -> None:
         self.__init_menu_bar()
-        self.__init_main_widget(logger, config, tool_version)
+        self.__init_main_widget(logger, config, tool_version, data_path)
         self.__init_composition_widget()
 
     def __init_menu_bar(self) -> None:
@@ -69,9 +74,9 @@ class MainWindow(ExtendedMainWindow):
         self.setMenuBar(self.__menu_bar)
 
     def __init_main_widget(
-        self, logger: Logger, config: Config, tool_version: str
+        self, logger: Logger, config: Config, tool_version: str, data_path: Path
     ) -> None:
-        self.__main_widget = MainWidget(logger, config, tool_version)
+        self.__main_widget = MainWidget(logger, config, tool_version, data_path)
         self.setCentralWidget(self.__main_widget)
 
     def __init_composition_widget(self) -> None:

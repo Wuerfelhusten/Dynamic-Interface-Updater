@@ -3,19 +3,21 @@ Copyright (c) Modding Forge
 """
 
 import logging
+from html import escape
 from pathlib import Path
 from typing import Optional, override
 
 from cutleast_core_lib.core.utilities.thread import Thread
 from cutleast_core_lib.ui.widgets.browse_edit import BrowseLineEdit
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QMargins, QUrl
+from PySide6.QtGui import QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -25,32 +27,63 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.config.config import Config
 from core.update.change_formatter import ChangeFormatter
 from core.update.merge.conflict_choice import ConflictChoice
 from core.update.merge.merge_decision import MergeDecision
 from core.update.merge.merge_policy import MergePolicy
-from core.update.model.file_update_status import FileUpdateStatus
+from core.update.merge.script_conflict import ScriptConflict
 from core.update.model.update_result import UpdateResult
+from core.update.package_library import PackageLibrary
+from core.update.report.report_texts import ReportTexts
 from core.update.report.update_report import UpdateReport
+from core.update.report.update_verdict import UpdateVerdict
+from core.update.script_choice_store import ScriptChoiceStore
+from core.update.update_package_file import UpdatePackageFile
 from core.update.update_service import UpdateService
 from core.utilities.status_update import StatusUpdate
 
 from .base_tab import BaseTab
+from .script_conflict_dialog import ScriptConflictDialog
 
 _ApplyResult = tuple[UpdateResult, UpdateReport, Path]
 
 
 class UpdaterWidget(BaseTab):
     """
-    Tab that applies an update package to a reskin. After a run, it lists the
-    conflicts; each can be decided differently and the update applied again.
+    Tab that updates a reskin: drop it into the window and run. The update package is
+    found by itself if it lies in the folder with packages. After a run, it shows like
+    a traffic light whether the reskin is done, needs a look or was left unchanged, and
+    lists the conflicts; each can be decided differently and the update applied again.
+    Conflicts in scripts are compared and decided in a dialog, function by function.
     """
+
+    OUTPUT_SUFFIX: str = " (updated)"
+    """Suffix of the suggested output folder, next to the reskin."""
+
+    WINNER_WIDTH: int = 180
+    """Width of the column with the winners of conflicts."""
+
+    ROW_PADDING: int = 10
+    """Space around the buttons in the list of conflicts, in pixels."""
+
+    VERDICT_COLORS: dict[UpdateVerdict, str] = {
+        UpdateVerdict.Clean: "#3fb950",
+        UpdateVerdict.Check: "#e0b422",
+        UpdateVerdict.Failed: "#e05555",
+    }
+    """Colors of the traffic light."""
+
+    VERDICT_ICONS: dict[UpdateVerdict, QMessageBox.Icon] = {
+        UpdateVerdict.Clean: QMessageBox.Icon.Information,
+        UpdateVerdict.Check: QMessageBox.Icon.Warning,
+        UpdateVerdict.Failed: QMessageBox.Icon.Critical,
+    }
+    """Icons of the dialog shown after a run."""
 
     log: logging.Logger = logging.getLogger("UpdaterWidget")
 
-    __config: Config
     __service: UpdateService
+    __choice_store: ScriptChoiceStore
     __thread: Optional[Thread[_ApplyResult]]
     __report_path: Optional[Path]
     __output_path: Optional[Path]
@@ -59,24 +92,23 @@ class UpdaterWidget(BaseTab):
     __package_entry: BrowseLineEdit
     __reskin_entry: BrowseLineEdit
     __output_entry: BrowseLineEdit
-    __conflict_box: QComboBox
     __result_widget: QWidget
     __summary_label: QLabel
     __conflict_tree: QTreeWidget
     __reapply_button: QPushButton
     __report_button: QPushButton
 
-    def __init__(self, config: Config, service: UpdateService) -> None:
+    def __init__(self, service: UpdateService, choice_store: ScriptChoiceStore) -> None:
         """
         Args:
-            config (Config): General configuration.
             service (UpdateService): Applies updates.
+            choice_store (ScriptChoiceStore): Remembers decisions about scripts.
         """
 
         super().__init__()
 
-        self.__config = config
         self.__service = service
+        self.__choice_store = choice_store
         self.__thread = None
         self.__report_path = None
         self.__output_path = None
@@ -85,7 +117,13 @@ class UpdaterWidget(BaseTab):
         self.__init_ui()
 
         for entry in (self.__package_entry, self.__reskin_entry, self.__output_entry):
+            # Dropped files are handled by the whole tab.
+            entry.setAcceptDrops(False)
             entry.textChanged.connect(self.__validate)
+        self.__reskin_entry.textChanged.connect(self.__suggest_output)
+        for entry in (self.__package_entry, self.__reskin_entry):
+            entry.textChanged.connect(self.__clear_result)
+        self.setAcceptDrops(True)
         self.__reapply_button.clicked.connect(self.run)
         self.__report_button.clicked.connect(self.__open_report)
 
@@ -101,18 +139,10 @@ class UpdaterWidget(BaseTab):
         form = QFormLayout()
         vlayout.addLayout(form)
 
-        self.__package_entry = BrowseLineEdit()
-        self.__package_entry.setFileMode(QFileDialog.FileMode.ExistingFile)
-        self.__package_entry.setNameFilters([self.tr("Update packages (*.zip)")])
-        self.__package_entry.setPlaceholderText(
-            self.tr("Update package (.zip or folder)")
-        )
-        form.addRow(self.tr("Update package:"), self.__package_entry)
-
         self.__reskin_entry = BrowseLineEdit()
         self.__reskin_entry.setFileMode(QFileDialog.FileMode.Directory)
         self.__reskin_entry.setPlaceholderText(
-            self.tr("Reskin: mod folder, archive or SWF file")
+            self.tr("Drop your reskin here: mod folder, archive or SWF file")
         )
         form.addRow(self.tr("Reskin:"), self.__reskin_entry)
 
@@ -121,15 +151,15 @@ class UpdaterWidget(BaseTab):
         self.__output_entry.setPlaceholderText(self.tr("Folder for the updated reskin"))
         form.addRow(self.tr("Output folder:"), self.__output_entry)
 
-        self.__conflict_box = UpdaterWidget.__create_choice_box(self)
-        self.__conflict_box.setItemText(
-            self.__conflict_box.findData(ConflictChoice.Reskin),
-            self.tr("Keep the reskin (not recommended)"),
+        self.__package_entry = BrowseLineEdit()
+        self.__package_entry.setFileMode(QFileDialog.FileMode.ExistingFile)
+        self.__package_entry.setNameFilters([self.tr("Update packages (*.zip)")])
+        self.__package_entry.setPlaceholderText(
+            self.tr('Found automatically in the folder "{0}" next to DIU').format(
+                PackageLibrary.FOLDER_NAME
+            )
         )
-        self.__conflict_box.setCurrentIndex(
-            self.__conflict_box.findData(self.__config.conflict_choice)
-        )
-        form.addRow(self.tr("Conflicts:"), self.__conflict_box)
+        form.addRow(self.tr("Update package:"), self.__package_entry)
 
         self.__init_result()
         vlayout.addWidget(self.__result_widget, 1)
@@ -154,6 +184,12 @@ class UpdaterWidget(BaseTab):
             [self.tr("Conflict"), self.tr("Values"), self.tr("Winner")]
         )
         self.__conflict_tree.setRootIsDecorated(False)
+        header: QHeaderView = self.__conflict_tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(2, UpdaterWidget.WINNER_WIDTH)
         vlayout.addWidget(self.__conflict_tree, 1)
 
         hlayout = QHBoxLayout()
@@ -172,27 +208,71 @@ class UpdaterWidget(BaseTab):
         package: Path = self.__package_entry.getPath(absolute=True)
         reskin: Path = self.__reskin_entry.getPath(absolute=True)
         self.valid_signal.emit(
-            not self.__package_entry.isEmpty()
-            and package.exists()
+            (self.__package_entry.isEmpty() or package.exists())
             and not self.__reskin_entry.isEmpty()
             and reskin.exists()
             and not self.__output_entry.isEmpty()
         )
 
+    def __suggest_output(self) -> None:
+        """
+        Suggests an output folder next to the reskin. A new reskin always gets a new
+        one, so that it does not end up in the folder of the previous one.
+        """
+
+        if self.__reskin_entry.isEmpty():
+            return
+
+        reskin: Path = self.__reskin_entry.getPath(absolute=True)
+        name: str = reskin.stem if reskin.is_file() else reskin.name
+        self.__output_entry.setPath(reskin.with_name(name + UpdaterWidget.OUTPUT_SUFFIX))
+
+    def __clear_result(self) -> None:
+        """
+        Forgets the result of the previous run, whose choices only fit its input.
+        """
+
+        self.__choice_boxes = {}
+        self.__conflict_tree.clear()
+        self.__result_widget.hide()
+
+    @override
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if any(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    @override
+    def dropEvent(self, event: QDropEvent) -> None:
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+
+            path = Path(url.toLocalFile())
+            entry: BrowseLineEdit = (
+                self.__package_entry
+                if UpdatePackageFile.is_package(path)
+                else self.__reskin_entry
+            )
+            entry.setPath(path)
+
+        event.acceptProposedAction()
+
     @override
     def run(self) -> None:
-        package: Path = self.__package_entry.getPath(absolute=True)
+        package: Optional[Path] = (
+            None
+            if self.__package_entry.isEmpty()
+            else self.__package_entry.getPath(absolute=True)
+        )
         reskin: Path = self.__reskin_entry.getPath(absolute=True)
         output: Path = self.__output_entry.getPath(absolute=True)
-        default: ConflictChoice = self.__conflict_box.currentData()
         policy = MergePolicy(
-            default=default,
             choices={
                 conflict_id: box.currentData()
                 for conflict_id, box in self.__choice_boxes.items()
             },
+            script_choices=self.__choice_store.choices,
         )
-        self.__config.conflict_choice = default
         self.__output_path = output
 
         self.status_signal.emit(StatusUpdate.Running)
@@ -227,9 +307,9 @@ class UpdaterWidget(BaseTab):
 
         result, report, report_path = outcome
         self.__report_path = report_path
-        self.__show_result(result, report)
+        self.__show_result(report)
         self.status_signal.emit(
-            StatusUpdate.Failed if result.has_errors else StatusUpdate.Successful
+            StatusUpdate.Failed if report.has_failed else StatusUpdate.Successful
         )
         self.__show_finished_dialog(result, report)
 
@@ -244,61 +324,59 @@ class UpdaterWidget(BaseTab):
 
         dialog = QMessageBox(QApplication.activeModalWidget())
         dialog.setWindowTitle(self.tr("Update finished"))
-        dialog.setIcon(
-            QMessageBox.Icon.Warning
-            if result.has_errors
-            else QMessageBox.Icon.Information
-        )
-        dialog.setText(self.__describe_result(result, report))
+        dialog.setIcon(UpdaterWidget.VERDICT_ICONS[ReportTexts.get_verdict(report)])
+        dialog.setText(UpdaterWidget.__describe_report(report))
         report_button = dialog.addButton(
             self.tr("Open report"), QMessageBox.ButtonRole.AcceptRole
         )
-        folder_button = dialog.addButton(
-            self.tr("Open output folder"), QMessageBox.ButtonRole.ActionRole
-        )
+        folder_button: Optional[QPushButton] = None
+        if result.outputs:
+            folder_button = dialog.addButton(
+                self.tr("Open output folder"), QMessageBox.ButtonRole.ActionRole
+            )
         dialog.addButton(self.tr("Close"), QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(report_button)
         dialog.exec()
 
         if dialog.clickedButton() is report_button:
             self.__open_report()
-        elif dialog.clickedButton() is folder_button and self.__output_path is not None:
+        elif (
+            folder_button is not None
+            and dialog.clickedButton() is folder_button
+            and self.__output_path is not None
+        ):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.__output_path)))
 
-    def __describe_result(self, result: UpdateResult, report: UpdateReport) -> str:
+    @staticmethod
+    def __describe_report(report: UpdateReport) -> str:
         """
         Args:
-            result (UpdateResult): The result of a run.
-            report (UpdateReport): Its report.
+            report (UpdateReport): Report of a run.
 
         Returns:
-            str: Summary of the run for the user.
+            str: Summary of the run for the user, as rich text.
         """
 
-        return self.tr(
-            "{0} file(s) updated, {1} conflict(s), {2} problem(s). The updated reskin is "
-            "in the output folder; the report lists what to check."
-        ).format(
-            sum(
-                1
-                for file in result.files
-                if file.status != FileUpdateStatus.Excluded
-                and (file.output_path or file.path) in result.outputs
-            ),
-            report.conflict_count,
-            report.problem_count,
+        items: str = "".join(
+            f"<li>{escape(check)}</li>" for check in ReportTexts.list_checks(report)
         )
+        text: str = f"<b>{escape(ReportTexts.describe_verdict(report))}</b>"
 
-    def __show_result(self, result: UpdateResult, report: UpdateReport) -> None:
+        return f"{text}<ul>{items}</ul>" if items else text
+
+    def __show_result(self, report: UpdateReport) -> None:
         """
         Shows the summary and the conflicts of a run.
 
         Args:
-            result (UpdateResult): The result.
-            report (UpdateReport): Its report.
+            report (UpdateReport): Report of the run.
         """
 
-        self.__summary_label.setText(self.__describe_result(result, report))
+        color: str = UpdaterWidget.VERDICT_COLORS[ReportTexts.get_verdict(report)]
+        self.__summary_label.setText(
+            f'<span style="color: {color}; font-size: 20pt">●</span> '
+            f"{UpdaterWidget.__describe_report(report)}"
+        )
 
         self.__conflict_tree.clear()
         previous: dict[str, ConflictChoice] = {
@@ -307,10 +385,16 @@ class UpdaterWidget(BaseTab):
         }
         self.__choice_boxes = {}
         for file in report.files:
-            for decision in file.conflicts:
-                self.__add_conflict(file.path, decision, previous)
+            for decision in [*file.conflicts, *file.decided_scripts]:
+                if decision.script_conflicts:
+                    for conflict in decision.script_conflicts:
+                        self.__add_script_conflict(file.path, decision, conflict)
+                else:
+                    self.__add_conflict(file.path, decision, previous)
 
-        self.__reapply_button.setEnabled(bool(self.__choice_boxes))
+        has_conflicts: bool = self.__conflict_tree.topLevelItemCount() > 0
+        self.__conflict_tree.setVisible(has_conflicts)
+        self.__reapply_button.setVisible(has_conflicts)
         self.__result_widget.show()
 
     def __add_conflict(
@@ -332,8 +416,9 @@ class UpdaterWidget(BaseTab):
             decision.field, decision.base, decision.update, decision.reskin, str
         )
         item = QTreeWidgetItem(
-            [f"{path}: {decision.label} ({decision.field})", values, ""]
+            [f"{path}: {decision.label} ({decision.subject})", values, ""]
         )
+        item.setToolTip(0, item.text(0))
         item.setToolTip(1, values)
         self.__conflict_tree.addTopLevelItem(item)
 
@@ -345,6 +430,82 @@ class UpdaterWidget(BaseTab):
         box.setCurrentIndex(box.findData(choice))
         self.__conflict_tree.setItemWidget(item, 2, box)
         self.__choice_boxes[decision.conflict_id] = box
+
+    def __add_script_conflict(
+        self, path: str, decision: MergeDecision, conflict: ScriptConflict
+    ) -> None:
+        """
+        Lists a conflict in a script with a button to compare and decide it.
+
+        Args:
+            path (str): Path of the conflict's file.
+            decision (MergeDecision): Decision about the script.
+            conflict (ScriptConflict): The conflict.
+        """
+
+        item = QTreeWidgetItem([f"{path}: {decision.label}", conflict.name, ""])
+        item.setToolTip(0, item.text(0))
+        item.setToolTip(1, item.text(1))
+        self.__conflict_tree.addTopLevelItem(item)
+
+        button = QPushButton(self.__describe_choice(conflict))
+        button.setToolTip(self.tr("Compare both changes and decide"))
+        button.clicked.connect(
+            lambda: self.__decide_script_conflict(path, decision, conflict, button)
+        )
+        self.__conflict_tree.setItemWidget(item, 2, button)
+        # The size is only right with the style of the window.
+        button.ensurePolished()
+        item.setSizeHint(
+            2, button.sizeHint().grownBy(QMargins(0, UpdaterWidget.ROW_PADDING, 0, 0))
+        )
+
+    def __decide_script_conflict(
+        self,
+        path: str,
+        decision: MergeDecision,
+        conflict: ScriptConflict,
+        button: QPushButton,
+    ) -> None:
+        """
+        Lets the user decide a conflict in a script and remembers the decision.
+
+        Args:
+            path (str): Path of the conflict's file.
+            decision (MergeDecision): Decision about the script.
+            conflict (ScriptConflict): The conflict.
+            button (QPushButton): Button that shows the decision.
+        """
+
+        current: ScriptConflict = conflict.model_copy(
+            update={"choice": self.__choice_store.choices.get(conflict.key)}
+        )
+        dialog = ScriptConflictDialog(path, decision.label, current, self)
+        if dialog.exec() == ScriptConflictDialog.DialogCode.Accepted:
+            self.__choice_store.add(conflict.key, dialog.code)
+            button.setText(
+                self.__describe_choice(
+                    conflict.model_copy(update={"choice": dialog.code})
+                )
+            )
+
+    def __describe_choice(self, conflict: ScriptConflict) -> str:
+        """
+        Args:
+            conflict (ScriptConflict): A conflict in a script.
+
+        Returns:
+            str: Text of its button: how it is decided.
+        """
+
+        if conflict.choice is None:
+            return self.tr("Compare and decide…")
+        if conflict.choice == conflict.update:
+            return self.tr("Update taken")
+        if conflict.choice == conflict.reskin:
+            return self.tr("Yours kept")
+
+        return self.tr("Edited by you")
 
     def __open_report(self) -> None:
         """

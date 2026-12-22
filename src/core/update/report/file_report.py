@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from core.update.change_formatter import ChangeFormatter
 from core.update.element.element_change import ElementChange
 from core.update.merge.merge_decision import MergeDecision
+from core.update.merge.merge_outcome import MergeOutcome
 from core.update.model.file_update_status import FileUpdateStatus
 from core.update.writer.write_failure import WriteFailure
 
@@ -38,6 +39,9 @@ class FileReport(BaseModel, frozen=True):
 
     conflicts: list[MergeDecision] = []
     """Fields update and reskin changed differently, with the decision taken."""
+
+    decided_scripts: list[MergeDecision] = []
+    """Scripts both changed differently whose conflicts the user decided."""
 
     restyle: list[RestyleItem] = []
     """Visible parts added with the update's look."""
@@ -73,6 +77,12 @@ class FileReport(BaseModel, frozen=True):
     """Error that stopped the update of the file."""
 
     @property
+    def lost_changes(self) -> list[MergeDecision]:
+        """Conflicts in which a change of the reskin gave way to the update."""
+
+        return [d for d in self.conflicts if d.outcome == MergeOutcome.ConflictUpdate]
+
+    @property
     def applied_count(self) -> int:
         """Number of applied changes, with runs of equal changes over frames as one."""
 
@@ -82,6 +92,4 @@ class FileReport(BaseModel, frozen=True):
     def written_count(self) -> int:
         """Number of applied changes and written scripts."""
 
-        return self.applied_count + sum(
-            1 for script in self.scripts if script.outcome.writes
-        )
+        return self.applied_count + sum(1 for script in self.scripts if script.written)

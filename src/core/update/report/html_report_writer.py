@@ -42,9 +42,9 @@ td { background: var(--panel); }
 ul { padding-left: 1.3rem; } li { margin: .15rem 0; }
 strong { color: var(--accent); }
 .hint { color: var(--muted); }
-.warning { background: rgba(224, 180, 34, .12); border-left: 3px solid #e0b422;
+.warning, .check { background: rgba(224, 180, 34, .12); border-left: 3px solid #e0b422;
            padding: .5rem .9rem; border-radius: 4px; }
-.error { background: rgba(224, 85, 85, .13); border-left: 3px solid #e05555;
+.error, .failed { background: rgba(224, 85, 85, .13); border-left: 3px solid #e05555;
          padding: .5rem .9rem; border-radius: 4px; }
 details { margin: .4rem 0; }
 summary { cursor: pointer; color: var(--accent); }
@@ -65,7 +65,7 @@ pre { background: #0e1110; border: 1px solid var(--line); border-radius: 6px;
             str: The report as HTML page.
         """
 
-        title: str = f"{report.mod_name}: reskin updated to {report.target_version}"
+        title: str = f"{report.mod_name}: reskin update to {report.target_version}"
         parts: list[str] = [
             "<!DOCTYPE html>",
             '<html lang="en"><head><meta charset="utf-8">',
@@ -76,6 +76,11 @@ pre { background: #0e1110; border: 1px solid var(--line); border-radius: 6px;
             f"applied with Dynamic Interface Updater {escape(report.tool_version)}. "
             f"{report.conflict_count} conflict(s), {report.problem_count} "
             "problem(s).</p>",
+            f'<p class="{ReportTexts.get_verdict(report)}"><strong>'
+            f"{escape(ReportTexts.describe_verdict(report))}</strong></p>",
+            "<ul>",
+            *(f"<li>{escape(check)}</li>" for check in ReportTexts.list_checks(report)),
+            "</ul>",
             "<table><tr><th>File</th><th>Result</th><th>Based on</th><th>Applied</th>"
             "<th>Conflicts</th><th>Problems</th></tr>",
         ]
@@ -156,7 +161,7 @@ pre { background: #0e1110; border: 1px solid var(--line); border-radius: 6px;
             ],
         )
         parts += HtmlReportWriter.__section(
-            "Kept for the reskin",
+            "Restored for the new version",
             [f"<code>{escape(kept.decision.label)}</code>" for kept in file.kept],
             ReportTexts.KEPT_HINT,
             collapsed=True,
@@ -227,7 +232,7 @@ pre { background: #0e1110; border: 1px solid var(--line); border-radius: 6px;
         )
 
         return (
-            f"<code>{escape(decision.label)}</code>, {escape(decision.field)}: "
+            f"<code>{escape(decision.label)}</code>, {escape(decision.subject)}: "
             f"{values} → "
             f"<strong>{escape(ReportTexts.OUTCOMES[decision.outcome])}</strong> "
             f"(<code>{escape(decision.conflict_id or '')}</code>)"

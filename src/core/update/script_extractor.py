@@ -14,8 +14,13 @@ from core.update.element.element_kind import ElementKind
 
 class ScriptExtractor:
     """
-    Decompiles the old and the new version of changed scripts for reports.
+    Finds and decompiles the old and the new version of changed scripts.
     """
+
+    SCRIPT_KINDS: frozenset[ElementKind] = frozenset(
+        {ElementKind.ClassScript, ElementKind.FrameScript}
+    )
+    """Element kinds that are scripts."""
 
     __source: SwfDocument
     __target: SwfDocument
@@ -50,73 +55,85 @@ class ScriptExtractor:
                 Old and new source code; None where the script does not exist.
         """
 
+        source_tags, target_tags = self.get_tags(key)
+
+        return (
+            ScriptExtractor.__decompile(source_tags),
+            ScriptExtractor.__decompile(target_tags),
+        )
+
+    def get_tags(
+        self, key: ElementKey
+    ) -> tuple[list[jpype.JObject], list[jpype.JObject]]:
+        """
+        Gets the tags of both versions of a class or frame script.
+
+        Args:
+            key (ElementKey): Address of the script in the old file.
+
+        Raises:
+            ValueError: When the element is no script.
+
+        Returns:
+            tuple[list[jpype.JObject], list[jpype.JObject]]:
+                Old and new script tags; a frame can have several.
+        """
+
+        if key.kind not in ScriptExtractor.SCRIPT_KINDS:
+            raise ValueError(f"Element {key} is no script.")
+
         target_id: Optional[int] = (
             SwfDocument.ROOT_ID
             if key.character_id == SwfDocument.ROOT_ID
             else self.__mapping.get_target(key.character_id)
         )
 
-        if key.kind == ElementKind.ClassScript:
-            return (
-                ScriptExtractor.__decompile_class(self.__source, key.character_id),
-                ScriptExtractor.__decompile_class(self.__target, target_id),
-            )
-
-        if key.kind == ElementKind.FrameScript and key.frame is not None:
-            return (
-                ScriptExtractor.__decompile_frame(
-                    self.__source, key.character_id, key.frame
-                ),
-                ScriptExtractor.__decompile_frame(self.__target, target_id, key.frame),
-            )
-
-        raise ValueError(f"Element {key} is no script.")
+        return (
+            ScriptExtractor.__find_tags(self.__source, key.character_id, key.frame),
+            ScriptExtractor.__find_tags(self.__target, target_id, key.frame),
+        )
 
     @staticmethod
-    def __decompile_class(
-        document: SwfDocument, sprite_id: Optional[int]
-    ) -> Optional[str]:
+    def __find_tags(
+        document: SwfDocument, character_id: Optional[int], frame: Optional[int]
+    ) -> list[jpype.JObject]:
         """
         Args:
             document (SwfDocument): A file.
-            sprite_id (Optional[int]): Id of a sprite of the file, if any.
+            character_id (Optional[int]): Id of a sprite or timeline of the file, if any.
+            frame (Optional[int]):
+                Frame of the timeline, starting at 1; None for the class script.
 
         Returns:
-            Optional[str]: Source code of the sprite's class script, if any.
+            list[jpype.JObject]: The script tags.
         """
 
-        if sprite_id is None:
-            return None
+        if character_id is None:
+            return []
 
-        script_tag: Optional[jpype.JObject] = document.class_scripts.get(sprite_id)
-        if script_tag is None:
-            return None
-
-        return SwfDocument.decompile(script_tag)
-
-    @staticmethod
-    def __decompile_frame(
-        document: SwfDocument, timeline_id: Optional[int], frame: int
-    ) -> Optional[str]:
-        """
-        Args:
-            document (SwfDocument): A file.
-            timeline_id (Optional[int]): Id of a timeline of the file, if any.
-            frame (int): Frame of the timeline, starting at 1.
-
-        Returns:
-            Optional[str]: Source code of the frame's scripts, if any.
-        """
-
-        if timeline_id is None:
-            return None
+        if frame is None:
+            script_tag: Optional[jpype.JObject] = document.class_scripts.get(
+                character_id
+            )
+            return [] if script_tag is None else [script_tag]
 
         frames: list[jpype.JObject] = list(
-            document.get_timeline(timeline_id).getFrames()
+            document.get_timeline(character_id).getFrames()
         )
-        if frame > len(frames) or frames[frame - 1].actions.isEmpty():
+
+        return [] if frame > len(frames) else list(frames[frame - 1].actions)
+
+    @staticmethod
+    def __decompile(script_tags: list[jpype.JObject]) -> Optional[str]:
+        """
+        Args:
+            script_tags (list[jpype.JObject]): Tags of a script.
+
+        Returns:
+            Optional[str]: Source code of the script, None without tags.
+        """
+
+        if not script_tags:
             return None
 
-        return "\n".join(
-            SwfDocument.decompile(action) for action in frames[frame - 1].actions
-        )
+        return "\n".join(SwfDocument.decompile(tag) for tag in script_tags)

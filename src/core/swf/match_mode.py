@@ -20,6 +20,6 @@ class MatchMode(StrEnum):
     SameLineage = "same_lineage"
     """
     The second file was edited from the first one in FFDec, like a reskin of the first
-    file. FFDec keeps the character ids and appends new characters, so equal ids of
-    equal types identify the same character.
+    file. FFDec keeps the character ids and appends new characters, unless the reskin
+    was rebuilt; then the ids are shifted, but the order of the characters is the same.
     """

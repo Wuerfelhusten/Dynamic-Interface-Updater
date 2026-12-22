@@ -94,18 +94,29 @@ class SlotState:
             state.placeObjectTag if new_instance else origin,
         )
 
+    def with_character(self, character_id: int, new_instance: bool) -> "SlotState":
+        """
+        Args:
+            character_id (int): Id of another character in the file being written.
+            new_instance (bool):
+                Whether the character is placed anew in this frame; otherwise the
+                instance of the previous frame goes on playing.
+
+        Returns:
+            SlotState: A copy of this state with the character changed.
+        """
+
+        return SlotState(character_id, dict(self.values), new_instance, None)
+
     def with_value(self, name: str, value: object) -> "SlotState":
         """
         Args:
-            name (str): Name of a field, including the character.
-            value (object): New value of the field; an id for the character.
+            name (str): Name of a field besides the character.
+            value (object): New value of the field.
 
         Returns:
             SlotState: A copy of this state with the field changed.
         """
-
-        if name == SlotState.CHARACTER:
-            return SlotState(int(str(value)), dict(self.values), True, None)
 
         values: dict[str, object] = dict(self.values)
         values[name] = value

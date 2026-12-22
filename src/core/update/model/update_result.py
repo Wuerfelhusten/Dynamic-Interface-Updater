@@ -20,22 +20,12 @@ class UpdateResult(BaseModel, frozen=True):
     """Paths of the files that changed mapped to their new contents."""
 
     @property
-    def has_conflicts(self) -> bool:
-        """Whether the update and the reskin changed an element differently."""
+    def has_failed(self) -> bool:
+        """
+        Whether the reskin could not be updated: a file failed, or the package updates
+        none of its files. There are no outputs then.
+        """
 
-        return any(
-            decision.outcome.is_conflict
-            for file in self.files
-            for decision in file.decisions
-        )
-
-    @property
-    def has_errors(self) -> bool:
-        """Whether a file or a change could not be updated or verified."""
-
-        return any(
-            file.status == FileUpdateStatus.Failed
-            or any(not failure.kept for failure in file.failures)
-            or file.unverified
-            for file in self.files
+        return any(file.status == FileUpdateStatus.Failed for file in self.files) or all(
+            file.status == FileUpdateStatus.NotInUpdate for file in self.files
         )

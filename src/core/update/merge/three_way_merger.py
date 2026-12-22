@@ -17,6 +17,7 @@ from .conflict_choice import ConflictChoice
 from .merge_decision import MergeDecision
 from .merge_outcome import MergeOutcome
 from .merge_policy import MergePolicy
+from .ownership import Ownership
 
 
 class ThreeWayMerger:
@@ -29,6 +30,7 @@ class ThreeWayMerger:
 
     __policy: MergePolicy
     __file_path: str
+    __ownership: Ownership
     __update_references: dict[str, str]
     __shortened_timelines: dict[int, int]
 
@@ -37,6 +39,7 @@ class ThreeWayMerger:
         policy: MergePolicy,
         file_path: str,
         update_references: Optional[dict[str, str]] = None,
+        ownership: Optional[Ownership] = None,
     ) -> None:
         """
         Args:
@@ -47,10 +50,13 @@ class ThreeWayMerger:
                 (`new:<id>`) mapped to the equal references of the reskin, known once
                 the characters were copied into it. Without them, such references never
                 equal the reskin's. Defaults to None.
+            ownership (Optional[Ownership], optional):
+                Knows the side elements belong to. Defaults to one without needed names.
         """
 
         self.__policy = policy
         self.__file_path = file_path
+        self.__ownership = ownership or Ownership()
         self.__update_references = update_references or {}
         self.__shortened_timelines = {}
 
@@ -128,7 +134,9 @@ class ThreeWayMerger:
         ):
             return [self.__decide_whole(update, reskin, MergeOutcome.AlreadyPresent)]
 
-        return [self.__decide_whole(update, reskin, self.__resolve_conflict(update))]
+        return [
+            self.__decide_whole(update, reskin, self.__resolve_conflict(update, reskin))
+        ]
 
     def __merge_field(
         self, update: ElementChange, reskin: ElementChange, name: str
@@ -166,7 +174,7 @@ class ThreeWayMerger:
             )
 
         return self.__decide_field(
-            update, name, reskin, self.__resolve_conflict(update, name)
+            update, name, reskin, self.__resolve_conflict(update, reskin, name)
         )
 
     def __decide_field(
@@ -253,11 +261,15 @@ class ThreeWayMerger:
         )
 
     def __resolve_conflict(
-        self, update: ElementChange, name: str = MergeDecision.WHOLE_ELEMENT
+        self,
+        update: ElementChange,
+        reskin: ElementChange,
+        name: str = MergeDecision.WHOLE_ELEMENT,
     ) -> MergeOutcome:
         """
         Args:
             update (ElementChange): The update's change.
+            reskin (ElementChange): The reskin's change.
             name (str, optional): Name of the conflicting field. Defaults to the whole
                 element.
 
@@ -266,7 +278,12 @@ class ThreeWayMerger:
         """
 
         conflict_id: str = self.__get_conflict_id(update.key, name)
-        choice: ConflictChoice = self.__policy.choose(conflict_id)
+        choice: ConflictChoice = self.__policy.choose(
+            conflict_id,
+            self.__ownership.get_winner(
+                update, reskin, None if name == MergeDecision.WHOLE_ELEMENT else name
+            ),
+        )
         # Frames the reskin cut from a timeline would have to be restored to apply the
         # update there; unless decided otherwise, the reskin's cut stays.
         frame_count: Optional[int] = self.__shortened_timelines.get(

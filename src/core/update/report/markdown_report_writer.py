@@ -31,11 +31,15 @@ class MarkdownReportWriter:
         """
 
         lines: list[str] = [
-            f"# {report.mod_name}: reskin updated to {report.target_version}",
+            f"# {report.mod_name}: reskin update to {report.target_version}",
             "",
             f"Update from version(s) {', '.join(report.source_versions)}, applied "
             f"with Dynamic Interface Updater {report.tool_version}. "
             f"{report.conflict_count} conflict(s), {report.problem_count} problem(s).",
+            "",
+            f"**{ReportTexts.describe_verdict(report)}**",
+            "",
+            *(f"- {check}" for check in ReportTexts.list_checks(report)),
             "",
             "| File | Result | Based on | Applied | Conflicts | Problems |",
             "| --- | --- | --- | --- | --- | --- |",
@@ -105,7 +109,7 @@ class MarkdownReportWriter:
             ],
         )
         lines += MarkdownReportWriter.__section(
-            "Kept for the reskin",
+            "Restored for the new version",
             [f"- `{kept.decision.label}`" for kept in file.kept],
             ReportTexts.KEPT_HINT,
         )
@@ -162,7 +166,7 @@ class MarkdownReportWriter:
         )
 
         return (
-            f"- `{decision.label}`, {decision.field}: {values} → "
+            f"- `{decision.label}`, {decision.subject}: {values} → "
             f"**{ReportTexts.OUTCOMES[decision.outcome]}** (`{decision.conflict_id}`)"
         )
 
